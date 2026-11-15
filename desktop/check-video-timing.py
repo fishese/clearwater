@@ -7,10 +7,13 @@ from pathlib import Path
 import json
 import re
 import subprocess
+import os
 import imageio_ffmpeg
 
 root = Path(__file__).resolve().parent
-report = json.loads((root / 'test-results/video.json').read_text())
+prefix = os.environ.get('CW_VIDEO_REPORT_PREFIX', 'video')
+assert re.fullmatch(r'[a-zA-Z0-9-]+', prefix)
+report = json.loads((root / f'test-results/{prefix}.json').read_text())
 ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
 
 def inspect(filename):
@@ -47,6 +50,6 @@ for kind in ['video', 'audio']:
 comparisons['audioMinusVideoEndDifferenceSeconds'] = result['decodedAudioMinusVideoEndSeconds'] - source['decodedAudioMinusVideoEndSeconds']
 assert abs(comparisons['audioMinusVideoEndDifferenceSeconds']) <= 0.00001
 timing = {'source': source, 'output': result, 'comparison': comparisons,
-          'note': 'Decoded timestamp parity on a 2s synthetic sine/test-pattern fixture. AAC decoded padding is included. No perceptual sync or long-run drift claim.'}
-(root / 'test-results/video-timing.json').write_text(json.dumps(timing, indent=2))
+          'note': 'Decoded timestamp parity on a synthetic sine/test-pattern fixture. AAC decoded padding is included. No perceptual sync or general long-run drift claim.'}
+(root / f'test-results/{prefix}-timing.json').write_text(json.dumps(timing, indent=2))
 print(json.dumps({'pass': True, 'comparison': comparisons, 'outputDecodedAudioMinusVideoEndSeconds': result['decodedAudioMinusVideoEndSeconds']}, indent=2))

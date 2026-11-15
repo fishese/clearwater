@@ -1,5 +1,13 @@
 # Handoff
 
+## Desktop feasibility checkpoint (15 November 2026)
+
+- [x] Branch `codex/desktop-feasibility` starts at verified remote main `6e07837`. The unrelated October review change, IDE files and three stashes remain intact. Isolated Electron shell passes synthetic photo import, default WWE-UIE inference, preview and JPEG download; ready in 1.764 s. Four desktop I/O/shell tests, 294 shared tests and production build pass.
+- [x] A separate disk-backed Balanced video harness reuses shared correction functions, positioned writes and backpressure. Synthetic 2-second 320×240 H.264/AAC cancellation and same-worker retry pass; output decodes, source hash and creation date preserved, decoded audio/video timestamps match. Retry 948 ms; 100 ms sampled aggregate Electron working set max 737,112 KiB, not a true peak. See `desktop/README.md` for reproduction and limitations.
+- [x] Separate 5/30/120-second synthetic video runs (320×240, 12 fps) complete in 2.290/4.889/15.291 s; sampled aggregate working-set maxima 714/880/931 MiB. Decoded A/V timestamps and creation date match inputs. These small single runs do not establish bounded growth or large-file capacity.
+- [x] Matched two-second Balanced/Source synthetic video exports through the actual production worker and disk harness have identical decoded RGB frames, decoded audio and video timestamps. This is narrow fixture evidence, not all-recipe or long-video quality acceptance.
+- [ ] This is not end-to-end desktop editor support: production video worker/models/recipes, file-backed library and final Save As are not integrated. Broader quality parity, finalization race, longer video, true process-tree peak, larger inputs and macOS remain unverified. Keep larger-photo decoder/encoder gate separate; do not raise limits. Next assess full shared-worker integration and meaningful duration/resolution scaling before claiming feasibility. No merge, publication, release, deployment, version or signing changes authorized.
+
 ## 1.0.16 released (15 November 2026)
 
 - [x] User authorized merge/release. PR #20 merged as `453336f0f9bd80b3510358006111d8c7a7b7fbb1`; tag [v1.0.16](https://github.com/fishese/clearwater/releases/tag/v1.0.16) is latest. Candidate `b270060735f421dd646ac184a354c86d0d0d6506` and merge share tree `85d30a7d56dad8294d9c794814b2b7305fee3261`.
