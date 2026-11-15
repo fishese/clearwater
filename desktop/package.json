@@ -1,0 +1,14 @@
+{
+  "name": "clearwater-desktop-feasibility",
+  "version": "0.0.0",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test *.test.cjs",
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.3.2"
+  }
+}
