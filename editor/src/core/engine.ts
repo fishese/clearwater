@@ -9,6 +9,7 @@ const luminance = (r: number, g: number, b: number) => .2126*r + .7152*g + .0722
 const decode = (v: number) => v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4;
 const encode = (v: number) => v <= .0031308 ? 12.92*v : 1.055*v**(1/2.4)-.055;
 const linear = Float32Array.from({length: 4097}, (_,i) => decode(i/4096));
+const linearByByte = Float32Array.from({length: 256}, (_, i) => linear[Math.round(i / 255 * 4096)]);
 const srgb = Float32Array.from({length: 4097}, (_,i) => encode(i/4096));
 const toLinear = (v: number) => linear[Math.round(clamp(v)*4096)];
 const toSrgb = (v: number) => srgb[Math.round(clamp(v)*4096)];
@@ -125,34 +126,44 @@ export function renderPixels(input:Uint8ClampedArray,recipe:Recipe,neuralBase?:U
   const highlights=clamp(m.highlights/100+(neuralBase?(balancedAfterAI?.highlights??0)*afterStrength:a.highlights*s),-1,1);
   const shadows=m.shadows/100;
   const contrast=1+m.contrast/100*.65;
+  const invOneMinusHaze=1/(1-haze),veilScale=contrast*invOneMinusHaze,veilOffset=.5-(haze*invOneMinusHaze+.5)*contrast;
+  const invS=1-s,hlScale=highlights*.65,shScale=shadows*.16,vibScale=m.vibrance/100*.8;
+  const [g0,g1,g2]=gains,[ag0,ag1,ag2]=a.gains,[fg0,fg1,fg2]=followGains,inv255=1/255;
+  const hasAfter=!!(afterStrength&&balancedAfterAI),aRedMix=a.redMix;
   for(let i=0;i<input.length;i+=4) {
-    let r=input[i]/255,g=input[i+1]/255,b=input[i+2]/255;
-    const origR=toLinear(r),origG=toLinear(g),origB=toLinear(b);
+    const rByte=input[i],gByte=input[i+1],bByte=input[i+2];
+    let r=rByte*inv255,g=gByte*inv255,b=bByte*inv255;
+    const origR=linearByByte[rByte],origG=linearByByte[gByte],origB=linearByByte[bByte];
     // Cross-channel red reconstruction favours foreground green over pure blue water.
-    const cr=cameraMatrix?clamp(cameraMatrix[0]*r+cameraMatrix[1]*g+cameraMatrix[2]*b+cameraMatrix[3]):undefined;
-    const cg=cameraMatrix?clamp(cameraMatrix[4]*r+cameraMatrix[5]*g+cameraMatrix[6]*b+cameraMatrix[7]):undefined;
-    const cb=cameraMatrix?clamp(cameraMatrix[8]*r+cameraMatrix[9]*g+cameraMatrix[10]*b+cameraMatrix[11]):undefined;
-    const restoredR=neuralBase?neuralBase[i]/255:cr??clamp(r*a.gains[0]+a.redMix*Math.max(0,g-.3*b)*(1-.45*smooth(.65,1,Math.max(r,g,b))));
-    r=toSrgb(origR*(1-s)+toLinear(restoredR)*s);
-    g=toSrgb(origG*(1-s)+toLinear(neuralBase?neuralBase[i+1]/255:cg??g*a.gains[1])*s);
-    b=toSrgb(origB*(1-s)+toLinear(neuralBase?neuralBase[i+2]/255:cb??b*a.gains[2])*s);
-    if(afterStrength&&balancedAfterAI) {
+    if(neuralBase) {
+      r=toSrgb(origR*invS+linearByByte[neuralBase[i]]*s);
+      g=toSrgb(origG*invS+linearByByte[neuralBase[i+1]]*s);
+      b=toSrgb(origB*invS+linearByByte[neuralBase[i+2]]*s);
+    } else {
+      const cr=cameraMatrix?clamp(cameraMatrix[0]*r+cameraMatrix[1]*g+cameraMatrix[2]*b+cameraMatrix[3]):undefined;
+      const cg=cameraMatrix?clamp(cameraMatrix[4]*r+cameraMatrix[5]*g+cameraMatrix[6]*b+cameraMatrix[7]):undefined;
+      const cb=cameraMatrix?clamp(cameraMatrix[8]*r+cameraMatrix[9]*g+cameraMatrix[10]*b+cameraMatrix[11]):undefined;
+      const restoredR=cr??clamp(r*ag0+aRedMix*Math.max(0,g-.3*b)*(1-.45*smooth(.65,1,Math.max(r,g,b))));
+      r=toSrgb(origR*invS+toLinear(restoredR)*s);
+      g=toSrgb(origG*invS+toLinear(cg??g*ag1)*s);
+      b=toSrgb(origB*invS+toLinear(cb??b*ag2)*s);
+    }
+    if(hasAfter) {
       // This optional low-strength finish blends its channel gains in display-encoded RGB
       // to avoid another six transfer-table lookups per pixel in the full-resolution pass.
-      r=clamp(r*followGains[0]+followRedMix*Math.max(0,g-.3*b)*(1-.45*smooth(.65,1,Math.max(r,g,b))));
-      g=clamp(g*followGains[1]);b=clamp(b*followGains[2]);
+      r=clamp(r*fg0+followRedMix*Math.max(0,g-.3*b)*(1-.45*smooth(.65,1,Math.max(r,g,b))));
+      g=clamp(g*fg1);b=clamp(b*fg2);
     }
-    r=clamp(r*gains[0]);g=clamp(g*gains[1]);b=clamp(b*gains[2]);
+    r=clamp(r*g0);g=clamp(g*g1);b=clamp(b*g2);
     let lr=toLinear(r)*exposure,lg=toLinear(g)*exposure,lb=toLinear(b)*exposure;
     const l=luminance(lr,lg,lb);
-    const adjusted=l*(1+highlights*.65*smooth(.18,.95,l)) + shadows*.16*(1-smooth(0,.5,l));
+    const adjusted=l*(1+hlScale*smooth(.18,.95,l)) + shScale*(1-smooth(0,.5,l));
     const ratio=adjusted/Math.max(l,.00001);
     lr*=ratio;lg*=ratio;lb*=ratio;
     r=toSrgb(lr);g=toSrgb(lg);b=toSrgb(lb);
-    const veil=(v:number)=>clamp(((v-haze)/(1-haze)-.5)*contrast+.5);
-    r=veil(r);g=veil(g);b=veil(b);
+    r=clamp(r*veilScale+veilOffset);g=clamp(g*veilScale+veilOffset);b=clamp(b*veilScale+veilOffset);
     const y=luminance(r,g,b),sat=Math.max(r,g,b)-Math.min(r,g,b);
-    const vib=1+m.vibrance/100*.8*(1-sat);
+    const vib=1+vibScale*(1-sat);
     out[i]=clamp(y+(r-y)*vib)*255;out[i+1]=clamp(y+(g-y)*vib)*255;out[i+2]=clamp(y+(b-y)*vib)*255;
     out[i+3]=input[i+3];
   }
@@ -162,7 +173,7 @@ export function renderPixels(input:Uint8ClampedArray,recipe:Recipe,neuralBase?:U
 export function parseRecipe(value:unknown): Recipe {
   if(!value || typeof value!=='object') throw new Error('This is not a ClearWater recipe.');
   const r=migrateRetiredEngine(value as Recipe & {engine:string}) as Recipe;
-    if(r.videoCorrection&&(!['sampled','fixed'].includes(r.videoCorrection.mode)||![2,5,10].includes(r.videoCorrection.interval)||!Number.isFinite(r.videoCorrection.referenceTime)||r.videoCorrection.referenceTime<0||r.videoCorrection.referenceTime>600))throw new Error('Invalid video correction settings.');
+    if(r.videoCorrection!==undefined&&(!r.videoCorrection||typeof r.videoCorrection!=='object'||Array.isArray(r.videoCorrection)||!['sampled','fixed'].includes(r.videoCorrection.mode)||![2,5,10].includes(r.videoCorrection.interval)||!Number.isFinite(r.videoCorrection.referenceTime)||r.videoCorrection.referenceTime<0||r.videoCorrection.referenceTime>600))throw new Error('Invalid video correction settings.');
   const finite=(v:unknown,lo:number,hi:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=lo&&v<=hi;
   const triple=(v:unknown,lo:number,hi:number)=>Array.isArray(v)&&v.length===3&&v.every(n=>finite(n,lo,hi));
   if(r.cameraColour!==undefined&&(!r.cameraColour||r.cameraColour.source!=='fivea'||!Array.isArray(r.cameraColour.matrix)||r.cameraColour.matrix.length!==12||r.cameraColour.matrix.some((v,i)=>!finite(v,i%4===3?-.4:-2,i%4===3?.4:3))||!['balanced','baseline'].includes(r.engine)))throw new Error('Invalid camera AI colour settings.');
@@ -170,7 +181,7 @@ export function parseRecipe(value:unknown): Recipe {
   if(r.adaptiveFinish!==undefined&&!isValidPhotoFinishSettings(r.adaptiveFinish))throw new Error('Invalid adaptive photo finish settings.');
   if(r.crop!==undefined&&!validCrop(r.crop))throw new Error('Invalid crop settings.');
   if(r.balancedAfterAI!==undefined&&(!r.balancedAfterAI||typeof r.balancedAfterAI!=='object'||Array.isArray(r.balancedAfterAI)||!finite(r.balancedAfterAI.strength,0,1)))throw new Error('Invalid Balanced after AI settings.');
-  if(r.customModel&&(!/^[a-f0-9]{64}$/.test(r.customModel.sha256)||typeof r.customModel.name!=='string'||r.customModel.name.length>255||!['unit','signed'].includes(r.customModel.inputRange)||!['unit','signed'].includes(r.customModel.outputRange)))throw new Error('Invalid custom model settings.');
+  if(r.customModel!==undefined&&(!r.customModel||typeof r.customModel!=='object'||Array.isArray(r.customModel)||!/^[a-f0-9]{64}$/.test(r.customModel.sha256)||typeof r.customModel.name!=='string'||r.customModel.name.length>255||!['unit','signed'].includes(r.customModel.inputRange)||!['unit','signed'].includes(r.customModel.outputRange)))throw new Error('Invalid custom model settings.');
   if(r.version!==1 || !(['balanced','baseline',...AI_ENGINES] as readonly string[]).includes(r.engine) || !finite(r.strength,0,1) ||
     !r.hints || !['auto','underwater','surface'].includes(r.hints.scene) || !['auto','blue','green'].includes(r.hints.water) ||
     !['auto','yes','no'].includes(r.hints.filter) || !(r.hints.depth===null||finite(r.hints.depth,0,100)) ||

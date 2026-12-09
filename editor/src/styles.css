@@ -492,3 +492,16 @@ body.native-camera .camera-close-button{background:#101c20e8}
 .photo-finish-group>.group-content>p{margin-bottom:10px}
 .photo-finish-choices .button{flex:1;min-width:0;min-height:40px;padding:5px 10px;font-size:11px}
 .photo-finish-group .photo-finish-update{justify-content:flex-end}
+
+/* Saved custom models list in Settings and custom model dialog name input. */
+.saved-model-list{display:grid;gap:8px;margin:10px 0 14px}
+.saved-model-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:#101c20}
+.saved-model-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;flex:1}
+.saved-model-meta strong{font-size:14px;overflow-wrap:anywhere}
+.saved-model-meta small{flex:1 0 100%;color:#9bb2b4;font-size:12px}
+.saved-model-badge{font-size:11px;padding:2px 6px;border-radius:4px;background:#1f3b35;color:var(--jade)}
+.saved-model-actions{display:flex;align-items:center;gap:12px;flex:none}
+.saved-model-actions .text-button{min-height:36px}
+.saved-model-rename{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
+.saved-model-rename input{flex:1 1 180px;min-height:40px;background:#17262a;color:inherit;border:1px solid #34494d;border-radius:5px;padding:0 10px;font-size:14px}
+.research-dialog input[type=text]{display:block;width:100%;min-height:40px;margin-top:6px;background:#17262a;color:inherit;border:1px solid #34494d;border-radius:5px;padding:0 10px;font-size:14px}

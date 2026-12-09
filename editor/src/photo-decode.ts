@@ -13,7 +13,7 @@ export async function decodePhoto(blob:File,options:PhotoDecodeOptions):Promise<
   options.signal?.addEventListener('abort',abort,{once:true});
   if(options.signal?.aborted){abort();return;}
   worker.onerror=()=>{cleanup();reject(new Error('RAW decoder stopped. Try Reduced resolution.'));};
-  worker.onmessage=({data})=>{if(data.type==='info')options.onInfo(data.info);else if(data.type==='decoded'){cleanup();resolve(data);}else if(data.type==='error'){cleanup();reject(new Error(data.message));}};
+  worker.onmessage=({data})=>{if(data.type==='info'){try{options.onInfo(data.info);}catch(error){cleanup();reject(error);}}else if(data.type==='decoded'){cleanup();resolve(data);}else if(data.type==='error'){cleanup();reject(new Error(data.message));}};
   worker.postMessage({blob,mode:options.mode,device:options.device,preview:options.preview,platform:options.platform});
  });
  const platform=options.platform??currentMediaPlatform();
@@ -29,7 +29,7 @@ export async function decodePhoto(blob:File,options:PhotoDecodeOptions):Promise<
  catch(error){
   if(options.signal?.aborted)throwIfAborted(options.signal);
   if(error instanceof DOMException&&error.name==='AbortError')throw error;
-  const heic=/\.hei[cf]$/i.test(blob.name)||['image/heic','image/heif'].includes(blob.type);
+  const heic=/\.hei[cf]$/i.test(blob.name)||['image/heic','image/heif'].includes(blob.type.toLowerCase());
   if(!heic)throw classifyMediaFailure(error,platform,'photo-load');
   try{const {heicTo}=await import('heic-to/next');bitmap=await heicTo({blob,type:'bitmap',options:bitmapOptions});}
   catch(heicError){if(options.signal?.aborted)throwIfAborted(options.signal);if(heicError instanceof DOMException&&heicError.name==='AbortError')throw heicError;throw classifyMediaFailure(heicError,platform,'photo-load');}

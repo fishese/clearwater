@@ -145,11 +145,14 @@ export function applyAdaptiveFinishFast(
   if (!kernel.valid || kernel.identity) return input;
   const out = options.inPlace ? input : new Uint8ClampedArray(input);
   const [redGain, greenGain, blueGain] = kernel.colourGains;
-  const warmSeparation = kernel.algorithmVersion === 2 && kernel.variant === 'vivid' ? kernel.warmSeparation : 0;
+  const isV2 = kernel.algorithmVersion === 2;
+  const warmSeparation = isV2 && kernel.variant === 'vivid' ? kernel.warmSeparation : 0;
+  const warmScale = Math.min(.9, warmSeparation * 2);
   const useCoolWater = kernel.variant === 'soft-water' || kernel.variant === 'vivid' ||
-    (kernel.algorithmVersion === 2 && kernel.variant === 'tone' && kernel.colourGains.some(gain => gain !== 1));
-  const { linearByByte, srgbByLinear, lumaTables, peakTables, waterTable, toneScale, toneOffset } = kernel;
+    (isV2 && kernel.variant === 'tone' && kernel.colourGains.some(gain => gain !== 1));
+  const { linearByByte, srgbByLinear, lumaTables, peakTables, toneScale, toneOffset } = kernel;
   if (kernel.toneOnly) {
+    const toneHighlightProtection = isV2 && kernel.variant === 'vivid' ? 0 : .45;
     for (let at = 0; at < input.length; at += 4) {
       const alpha = input[at + 3];
       if (alpha === 0) continue;
@@ -158,12 +161,11 @@ export function applyAdaptiveFinishFast(
       const y = luminance(r, g, b);
       if (y <= 1e-5) continue;
       const peak = Math.max(r, g, b);
-      const toneHighlightProtection = kernel.algorithmVersion === 2 && kernel.variant === 'vivid' ? 0 : .45;
       const toneAmount = smooth(.025, .14, y) * (1 - toneHighlightProtection * smooth(.86, .99, peak));
       const fittedLuma = clamp(y * toneScale + toneOffset);
-      const targetLuma = kernel.algorithmVersion === 2 ? Math.max(y * .55, fittedLuma) : fittedLuma;
+      const targetLuma = isV2 ? Math.max(y * .55, fittedLuma) : fittedLuma;
       const headroom = 1 / Math.max(peak, 1e-5), targetRatio = targetLuma / y;
-      const ratio = kernel.algorithmVersion === 2
+      const ratio = isV2
         ? 1 + (softenPositiveToneRatio(targetRatio, headroom) - 1) * toneAmount
         : Math.min(headroom, 1 + (targetRatio - 1) * toneAmount);
       if (ratio === 1) continue;
@@ -179,6 +181,7 @@ export function applyAdaptiveFinishFast(
     }
     return out;
   }
+  const isVividChroma = kernel.variant === 'vivid' && kernel.chromaGain > 1;
   for (let at = 0; at < input.length; at += 4) {
     const alpha = input[at + 3];
     if (alpha === 0) continue;
@@ -191,12 +194,12 @@ export function applyAdaptiveFinishFast(
     const lumaAt = lumaIndex * 3, peakAt = peakIndex * 2;
     let coolWater = 0;
     if (useCoolWater) {
-      if (kernel.algorithmVersion === 2) {
+      if (isV2) {
         coolWater = clamp(smooth(.06, .3, b - r) * (1 - .8 * smooth(.015, .18, g - b)));
       } else {
-        const cyan = waterTable[Math.min(DIFFERENCE_BINS - 1, Math.max(0, Math.round((g - r - .025) / .22 * 8192 + 8192)))];
-        const blue = waterTable[Math.min(DIFFERENCE_BINS - 1, Math.max(0, Math.round((b - r - .035) / .28 * 8192 + 8192)))];
-        const cool = waterTable[Math.min(DIFFERENCE_BINS - 1, Math.max(0, Math.round((g + b - 2 * r - .06) / .34 * 8192 + 8192)))];
+        const cyan = clamp((g - r - .025) / .22);
+        const blue = clamp((b - r - .035) / .28);
+        const cool = clamp((g + b - 2 * r - .06) / .34);
         coolWater = Math.max(cyan * .72, blue * .42, cool * .35);
       }
     }
@@ -207,7 +210,7 @@ export function applyAdaptiveFinishFast(
     r *= 1 + (redGain - 1) * colourAmount;
     g *= 1 + (greenGain - 1) * colourAmount;
     b *= 1 + (blueGain - 1) * colourAmount;
-    if (kernel.variant === 'vivid' && kernel.chromaGain > 1) {
+    if (isVividChroma) {
       const y = luminance(r, g, b), chromaPeak = Math.max(r, g, b);
       const yIndex = Math.min(LUMA_BINS - 1, Math.round(y * (LUMA_BINS - 1)));
       const chromaPeakIndex = Math.min(PEAK_BINS - 1, Math.round(chromaPeak * 4096));
@@ -224,17 +227,18 @@ export function applyAdaptiveFinishFast(
     if (warmSeparation > 0) {
       const warmLuma = luminance(r, g, b), warmPeak = Math.max(r, g, b);
       const protection = smooth(.025, .14, warmLuma) * (1 - smooth(.82, .98, warmPeak)) * (1 - .8 * coolWater);
-      const strength = Math.min(.9, warmSeparation * 2) * protection;
-      const greenLead = smooth(.03, .3, (g - r) / Math.max(g, .03));
-      const nonBlueSubject = 1 - smooth(-.18, .03, (b - g) / Math.max(g, .03));
+      const strength = warmScale * protection;
+      const maxG = Math.max(g, .03), maxB = Math.max(b, .03), minRG = Math.min(r, g);
+      const greenLead = smooth(.03, .3, (g - r) / maxG);
+      const nonBlueSubject = 1 - smooth(-.18, .03, (b - g) / maxG);
       const greenAmount = strength * greenLead * nonBlueSubject;
-      const supportedRed = smooth(.65, .95, r / Math.max(g, .03));
-      const redOverBlue = smooth(.22, .55, r / Math.max(b, .03));
-      const violetBlue = smooth(.05, .35, (b - g) / Math.max(b, .03));
+      const supportedRed = smooth(.65, .95, r / maxG);
+      const redOverBlue = smooth(.22, .55, r / maxB);
+      const violetBlue = smooth(.05, .35, (b - g) / maxB);
       const purpleLead = supportedRed * redOverBlue * violetBlue;
       const purpleAmount = strength * purpleLead;
-      const yellowLead = smooth(.08, .4, (Math.min(r, g) - b) / Math.max(Math.min(r, g), .03));
-      const balancedYellow = smooth(.45, .9, Math.min(r, g) / Math.max(r, g, .03));
+      const yellowLead = smooth(.08, .4, (minRG - b) / Math.max(minRG, .03));
+      const balancedYellow = smooth(.45, .9, minRG / Math.max(r, g, .03));
       const yellowAmount = strength * yellowLead * balancedYellow;
       if (greenAmount > 0) {
         const warmRed = Math.min(1, g * 1.6);
@@ -258,7 +262,7 @@ export function applyAdaptiveFinishFast(
     const targetRatio = lumaTables[lumaAt + 2];
     r *= colourRatio; g *= colourRatio; b *= colourRatio;
     const headroom = 1 / Math.max(r, g, b, 1e-5);
-    const ratio = kernel.algorithmVersion === 2
+    const ratio = isV2
       ? 1 + (softenPositiveToneRatio(targetRatio, headroom) - 1) * toneAmount
       : Math.min(headroom, 1 + (targetRatio - 1) * toneAmount);
     r *= ratio; g *= ratio; b *= ratio;

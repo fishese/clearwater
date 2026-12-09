@@ -53,6 +53,7 @@ const hdr=registerPlugin<NativeHdr>('ClearWaterHdr');
 const back=registerPlugin<NativeBack>('ClearWaterBack');
 let backListeners=0;
 const cancelledHdrJobs=new Set<string>();
+const activeHdrJobs=new Set<string>();
 export const isAndroid=()=>Capacitor.getPlatform()==='android';
 function androidPlatform():MediaPlatform {
  const nav=typeof navigator==='undefined'?undefined:navigator;
@@ -71,6 +72,7 @@ export async function createAndroidHdrWorkingCopy(source:File,onProgress:(progre
  assertVideoBytes(source.size,platform);
  const {id}=await hdr.beginHdrInput({name:source.name,size:source.size});let staged=false,outputReady=false;let listener:PluginListenerHandle|undefined;
  try{
+  activeHdrJobs.add(id);
   onJob(id);
   for(let offset=0;offset<source.size;offset+=256*1024){if(cancelledHdrJobs.has(id))throw new DOMException('HDR conversion cancelled.','AbortError');const bytes=new Uint8Array(await source.slice(offset,offset+256*1024).arrayBuffer());await hdr.writeHdrInputChunk({id,data:base64Chunk(bytes)});onProgress(Math.round((offset+bytes.length)/source.size*5));}
   if(cancelledHdrJobs.has(id))throw new DOMException('HDR conversion cancelled.','AbortError');
@@ -78,17 +80,21 @@ export async function createAndroidHdrWorkingCopy(source:File,onProgress:(progre
   listener=await hdr.addListener('hdrConversionProgress',event=>{if(event.id===id)onProgress(5+Math.round(Math.max(0,Math.min(100,event.progress))*.95));});
   if(cancelledHdrJobs.has(id))throw new DOMException('HDR conversion cancelled.','AbortError');
   const result=await hdr.convertHdrToSdr({id}).catch(error=>{throw normalizeMediaError(error,platform);});outputReady=true;
+  if(cancelledHdrJobs.has(id))throw new DOMException('HDR conversion cancelled.','AbortError');
   const response=await fetch(Capacitor.convertFileSrc(result.uri));if(!response.ok)throw new Error('Could not read the SDR working copy.');
+  if(cancelledHdrJobs.has(id))throw new DOMException('HDR conversion cancelled.','AbortError');
   const blob=await response.blob();if(!blob.size)throw new Error('The SDR working copy was empty.');
+  if(cancelledHdrJobs.has(id))throw new DOMException('HDR conversion cancelled.','AbortError');
   return {id,file:new File([blob],'hdr-working-copy.mp4',{type:'video/mp4'})};
  }finally{
+  activeHdrJobs.delete(id);
   cancelledHdrJobs.delete(id);if(listener)await listener.remove().catch(()=>{});
   if(!staged)await hdr.finishHdrInput({id,abort:true}).catch(()=>{});
   else if(!outputReady)await hdr.cancelHdrConversion({id}).catch(()=>{});
   if(outputReady)await hdr.deleteHdrWorkingCopy({id}).catch(()=>{});
  }
 }
-export async function cancelAndroidHdrWorkingCopy(id:string){cancelledHdrJobs.add(id);await hdr.cancelHdrConversion({id}).catch(()=>{});}
+export async function cancelAndroidHdrWorkingCopy(id:string){if(activeHdrJobs.has(id))cancelledHdrJobs.add(id);await hdr.cancelHdrConversion({id}).catch(()=>{});}
 export async function readRememberedAndroidModel():Promise<{config:CustomModel;blob:Blob|null}|null>{
  const info=await files.getRememberedModel();if(!info.present||!info.config)return null;
  if(!info.hasFile||!info.size||info.size>64*1024*1024)return {config:info.config,blob:null};
@@ -103,7 +109,7 @@ export async function saveRememberedAndroidModel(blob:Blob,config:CustomModel){
  if(blob.size<=0||blob.size>64*1024*1024)throw new Error('Choose a self-contained ONNX model under 64 MB.');
  const {id}=await files.beginModelWrite({size:blob.size});let committed=false;
  try{
-  for(let offset=0;offset<blob.size;offset+=256*1024){const bytes=new Uint8Array(await blob.slice(offset,offset+256*1024).arrayBuffer());let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);await files.writeModelChunk({id,data:btoa(binary)});}
+  for(let offset=0;offset<blob.size;offset+=256*1024){const bytes=new Uint8Array(await blob.slice(offset,offset+256*1024).arrayBuffer());await files.writeModelChunk({id,data:base64Chunk(bytes)});}
   await files.finishModelWrite({id,abort:false,config});committed=true;
  }finally{if(!committed)await files.finishModelWrite({id,abort:true}).catch(()=>{});}
 }
@@ -136,13 +142,18 @@ export async function saveAndroidCameraCapture(file:File,sourceUri?:string,captu
  const timestampedName=/^CW_\d{8}_\d{6}(?:_\d+)?\.(?:jpg|mp4)$/i.test(supplied)&&supplied.toLowerCase().endsWith(video?'.mp4':'.jpg');
  const name=(safeCameraName&&!video||legacyName||timestampedName)&&!capturedAt?supplied:generatedName();
  const created=await files.createCapture({name,type:video?'video/mp4':'image/jpeg'});
-  if(sourceUri){await files.copyCameraCapture({sourceUri,uri:created.uri});return created;}
- const {id}=await files.beginWrite({uri:created.uri});let committed=false;
  try{
-  for(let offset=0;offset<file.size;offset+=256*1024){const bytes=new Uint8Array(await file.slice(offset,offset+256*1024).arrayBuffer());await files.writeChunk({id,data:base64Chunk(bytes)});}
-  await files.finishWrite({id,abort:false});committed=true;
- }finally{if(!committed)await files.finishWrite({id,abort:true}).catch(()=>{});}
- return created;
+  if(sourceUri){await files.copyCameraCapture({sourceUri,uri:created.uri});return created;}
+  const {id}=await files.beginWrite({uri:created.uri});let committed=false;
+  try{
+   for(let offset=0;offset<file.size;offset+=256*1024){const bytes=new Uint8Array(await file.slice(offset,offset+256*1024).arrayBuffer());await files.writeChunk({id,data:base64Chunk(bytes)});}
+   await files.finishWrite({id,abort:false});committed=true;
+  }finally{if(!committed)await files.finishWrite({id,abort:true}).catch(()=>{});}
+  return created;
+ }catch(error){
+  await files.deleteCameraCapture({uri:created.uri}).catch(()=>{});
+  throw error;
+ }
 }
 export async function deleteAndroidCameraCapture(uri:string):Promise<void>{
  if(!isAndroid())throw new Error('Camera captures can only be deleted from the Android app.');
@@ -166,7 +177,7 @@ export async function probeAndroidSources(uris:readonly string[]):Promise<Record
  return Object.fromEntries(unique.map(uri=>[uri,valid.has(result?.states?.[uri])?result.states[uri]:'unavailable']));
 }
 function fileHandle(uri:string,name:string,created=false,size?:number):LocalFileHandle {
- return {name,size,getFile:async()=>{const response=await fetch(Capacitor.convertFileSrc(uri));if(!response.ok)throw new Error('Cannot read source file.');return new File([await response.blob()],name);},async createWritable(){
+ return {name,size,getFile:async()=>{const response=await fetch(Capacitor.convertFileSrc(uri));if(!response.ok)throw new Error('Cannot read source file.');const blob=await response.blob();return new File([blob],name,{type:blob.type});},async createWritable(){
    if(!created)throw new Error('Existing files cannot be overwritten.');
    const {id}=await files.beginWrite({uri});
    return {async write(blob){for(let offset=0;offset<blob.size;offset+=256*1024){const bytes=new Uint8Array(await blob.slice(offset,offset+256*1024).arrayBuffer());await files.writeChunk({id,data:base64Chunk(bytes)});}},async close(){await files.finishWrite({id,abort:false});},async abort(){await files.finishWrite({id,abort:true});}};
@@ -210,7 +221,7 @@ export async function readAndroidFolderPhoto(photo:AndroidFolderPhoto,signal?:Ab
  if(photo.size>limit)throw fileTooLarge(photo.size,photo,platform);
  const response=await fetch(Capacitor.convertFileSrc(photo.uri),signal?{signal}:undefined);if(!response.ok)throw new Error('Could not read this file. It may have been moved or deleted.');
  const reader=response.body?.getReader();let blob:Blob;
- if(reader){const chunks:Uint8Array<ArrayBuffer>[]=[];let bytes=0;try{while(true){const part=await reader.read();if(part.done)break;bytes+=part.value.byteLength;if(bytes>limit)throw fileTooLarge(bytes,photo,platform);chunks.push(new Uint8Array(part.value));}}catch(error){console.error(error);await reader.cancel().catch(cancelError=>{console.error(cancelError);});throw error;}finally{reader.releaseLock();}blob=new Blob(chunks);}
+ if(reader){const chunks:Uint8Array<ArrayBuffer>[]=[];let bytes=0;try{while(true){const part=await reader.read();if(part.done)break;bytes+=part.value.byteLength;if(bytes>limit)throw fileTooLarge(bytes,photo,platform);chunks.push(part.value as Uint8Array<ArrayBuffer>);}}catch(error){console.error(error);await reader.cancel().catch(cancelError=>{console.error(cancelError);});throw error;}finally{reader.releaseLock();}blob=new Blob(chunks);}
  else blob=await response.blob();
  if(blob.size>limit)throw fileTooLarge(blob.size,photo,platform);
  return new File([blob],photo.name,{type:photo.type});
@@ -218,10 +229,10 @@ export async function readAndroidFolderPhoto(photo:AndroidFolderPhoto,signal?:Ab
 export async function receiveAndroidPhotos(onFiles:(photos:File[])=>void,onError:(message:string)=>void){
  let running=false,pending=false,stopped=false;
  const drain=async()=>{if(stopped)return;if(running){pending=true;return;}running=true;try{
-   do {pending=false;const result=await files.drainShares();if(result.error)onError(presentMediaError(new Error(result.error),androidPlatform()));
-    for(const item of result.photos){try{const response=await fetch(Capacitor.convertFileSrc(item.path));if(!response.ok)throw new Error('Read failed');onFiles([new File([await response.blob()],item.name,{type:item.type})]);}catch(error){console.error(error);const normalized=normalizeMediaError(error,androidPlatform());onError(normalized instanceof PlatformLimitError?normalized.message:'Could not import a shared file. Share it again or use Open files.');}finally{await files.releaseShare({id:item.id}).catch(error=>{console.error(error);});}}
+   do {pending=false;const result=await files.drainShares();if(stopped)return;if(result.error)onError(presentMediaError(new Error(result.error),androidPlatform()));
+    for(const item of result.photos){if(stopped)return;try{const response=await fetch(Capacitor.convertFileSrc(item.path));if(!response.ok)throw new Error('Read failed');const blob=await response.blob();if(stopped)return;onFiles([new File([blob],item.name,{type:item.type})]);}catch(error){console.error(error);if(stopped)return;const normalized=normalizeMediaError(error,androidPlatform());onError(normalized instanceof PlatformLimitError?normalized.message:'Could not import a shared file. Share it again or use Open files.');}finally{await files.releaseShare({id:item.id}).catch(error=>{console.error(error);});}}
    }while(pending&&!stopped);
- }catch(error){console.error(error);onError('Could not receive shared files.');}finally{running=false;}};
+ }catch(error){console.error(error);if(!stopped)onError('Could not receive shared files.');}finally{running=false;}};
  const listener=await files.addListener('sharesAvailable',()=>void drain());await drain();
  return ()=>{stopped=true;void listener.remove();};
 }
