@@ -8,6 +8,8 @@ const {APP_ORIGIN, assetPath, isAppUrl} = require('./shell.cjs');
 const smokeProfile = process.env.CLEARWATER_SMOKE_PROFILE;
 if (smokeProfile && !/^[a-f0-9-]{36}$/.test(smokeProfile)) throw Error('Invalid smoke profile identity.');
 app.setPath('userData', path.join(__dirname, 'profile', smokeProfile || 'manual'));
+// Electron's instance lock uses the userData path, so independent smoke profiles remain isolated.
+if (!app.requestSingleInstanceLock()) app.exit(0);
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([{scheme:'clearwater', privileges:{standard:true, secure:true, supportFetchAPI:true, stream:true, allowServiceWorkers:true}}]);
 let win;
@@ -33,12 +35,16 @@ app.whenReady().then(async () => {
   win.webContents.on('will-attach-webview', event => event.preventDefault());
   const ioBridge = path.join(__dirname, 'ipc.cjs');
   if (existsSync(ioBridge)) {
-    fileIO = await require(ioBridge).installFileIO({ipcMain, dialog, window:win});
+    fileIO = await require(ioBridge).installFileIO({ipcMain, dialog, window:win, profileRoot:app.getPath('userData')});
     app.clearwaterFileIO = fileIO.harness;
   }
   win.once('ready-to-show', () => win.show());
   await win.loadURL(`${APP_ORIGIN}/`);
 }).catch(error => {console.error(error); app.exit(1);});
+app.on('second-instance', () => {
+  if (win?.isMinimized()) win.restore();
+  win?.focus();
+});
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', event => {
   if (!fileIO || fileIOClosed) return;

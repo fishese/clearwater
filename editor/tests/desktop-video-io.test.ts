@@ -1,5 +1,5 @@
 import {expect,it,vi} from 'vitest';
-import {createDesktopVideoIO,type DesktopVideoIORequest} from '../src/desktop-video-io';
+import {createDesktopVideoIO,DesktopSourceChangedError,type DesktopVideoIORequest} from '../src/desktop-video-io';
 import {readMp4CreationDate} from '../src/core/media';
 
 type TestTarget={stream:WritableStream<{position:number;data:Uint8Array}>};
@@ -55,10 +55,12 @@ it('backpressures writes, patches dates with positioned I/O, and finalizes witho
 it('validates a potentially cached source through the host and propagates host errors',async()=>{
   const io=createDesktopVideoIO(request=>{
     expect(request).toEqual({type:'desktop-io',id:1,action:'read',args:{token:'source',offset:0,length:0}});
-    io.receive({type:'desktop-io-result',id:request.id,error:'Source changed; reopen it.'});
+    io.receive({type:'desktop-io-result',id:request.id,error:'Source changed; reopen it.',code:'desktop-source-changed'});
   });
   const source=io.source({token:'source',size:100,name:'fixture.mp4'},()=>{});
-  await expect(source.validate()).rejects.toThrow('Source changed; reopen it.');
+  expect(source.wasChanged()).toBe(false);
+  await expect(source.validate()).rejects.toThrow(DesktopSourceChangedError);
+  expect(source.wasChanged()).toBe(true);
 });
 
 it('stops after a held write if cancellation wins and passes discard through the host',async()=>{

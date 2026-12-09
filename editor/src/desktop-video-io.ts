@@ -14,7 +14,8 @@ type DesktopVideoOperation=
   | {action:'write';args:{token:string;offset:number;data:Uint8Array}}
   | {action:'finalize'|'cancel';args:DesktopVideoOutput};
 export type DesktopVideoIORequest={type:'desktop-io';id:number}&DesktopVideoOperation;
-export interface DesktopVideoIOReply {type:'desktop-io-result';id:number;value?:unknown;error?:string}
+export interface DesktopVideoIOReply {type:'desktop-io-result';id:number;value?:unknown;error?:string;code?:'desktop-source-changed'}
+export class DesktopSourceChangedError extends Error {}
 
 export function createDesktopVideoIO(send:(request:DesktopVideoIORequest)=>void){
   let sequence=0;
@@ -38,7 +39,8 @@ export function createDesktopVideoIO(send:(request:DesktopVideoIORequest)=>void)
     if(!request)return;
     clearTimeout(request.timer);
     pending.delete(reply.id);
-    if(reply.error!==undefined)request.reject(new Error(reply.error));
+    if(reply.code==='desktop-source-changed')request.reject(new DesktopSourceChangedError(reply.error));
+    else if(reply.error!==undefined)request.reject(new Error(reply.error));
     else request.resolve(reply.value);
   }
 
@@ -49,11 +51,16 @@ export function createDesktopVideoIO(send:(request:DesktopVideoIORequest)=>void)
   }
 
   function source(file:DesktopVideoSource,check:()=>void){
+    let changed=false;
+    async function readSource(offset:number,length:number){
+      try{return await read(file.token,offset,length);}
+      catch(error){if(error instanceof DesktopSourceChangedError)changed=true;throw error;}
+    }
     const input=new CustomSource({getSize:()=>file.size,maxCacheSize:4*CHUNK_BYTES,read(start,end){
       let offset=start;
       return new ReadableStream<Uint8Array>({async pull(controller){
         if(offset===end){controller.close();return;}
-        const bytes=await read(file.token,offset,Math.min(CHUNK_BYTES,end-offset));
+        const bytes=await readSource(offset,Math.min(CHUNK_BYTES,end-offset));
         offset+=bytes.byteLength;
         controller.enqueue(bytes);
         if(offset===end)controller.close();
@@ -64,12 +71,12 @@ export function createDesktopVideoIO(send:(request:DesktopVideoIORequest)=>void)
       const bytes=new Uint8Array(end-start);
       for(let offset=start;offset<end;offset+=CHUNK_BYTES){
         check();
-        bytes.set(await read(file.token,offset,Math.min(CHUNK_BYTES,end-offset)),offset-start);
+        bytes.set(await readSource(offset,Math.min(CHUNK_BYTES,end-offset)),offset-start);
       }
       check();
       return bytes.buffer;
     }};}};
-    return {input,metadata,async validate(){await read(file.token,0,0);}};
+    return {input,metadata,wasChanged:()=>changed,async validate(){await readSource(0,0);}};
   }
 
   function output({token}:DesktopVideoOutput,check:()=>void,onWrite:()=>void){

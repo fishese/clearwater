@@ -1,5 +1,12 @@
 # Handoff
 
+## Desktop file-backed library checkpoint (10 December 2026)
+
+- [x] The desktop **Open video…** route records opaque references and recipes in a local manifest and reads MP4/MOV ranges using the existing video worker. It does not copy selected originals into IndexedDB. Matching-content relink retains the item ID and edits; missing or changed files remain visible. Removing references leaves originals untouched. A full-file streaming hash on import/relink adds I/O latency. Existing **Open files** and Share behavior remain unchanged.
+- [x] Synthetic Windows Electron acceptance verified restart with edits, no IndexedDB source, missing/mutated source and relink, rejecting a same-size different clip, preserving the original on removal, and decoded frame/audio/timestamp/date parity against the legacy import path. An unsupported saved recipe remains intact with editing disabled and JSON backup available. Native-source held-write cancel and same-worker retry pass. 311 shared tests, 11 desktop tests and production build pass; see `desktop/README.md` and `desktop/native-library-smoke.mjs`.
+- [x] Five-minute synthetic 320×240/12 fps Balanced/Source native import and export: 0.905 s import, 21.598 s export/save, 10.1 MB input, 40.6 MB output; sampled aggregate working-set maximum 1,266,760 KiB across 83 samples, not a true peak or proof of bounded growth. Decoded video/audio timing, relative A/V endpoints, source hash and date match. A 15-minute run exceeds the unchanged 600-second production limit. Reproduce with `desktop/production-video-scale.mjs`.
+- [ ] Desktop is experimental: existing 512 MiB and output guards are unchanged. Validate representative longer/larger videos, actual process-tree peak and A/V drift, broader recipes/models/codecs, Save As failures/finalization races, disconnected drives and macOS. Native save requires hard links and a cancelled/failed Save As currently requires re-export. Keep larger-photo decoder/encoder gate separate. No release, publication, merge to main, deployment, version or signing change authorized.
+
 ## Desktop production output checkpoint (10 December 2026)
 
 - [x] Merged verified main `c132a8e` into `codex/desktop-feasibility` at `7514c50`, preserving the three stashes, IDE files and previous ignored desktop evidence. Main includes the 1.0.17 changes; no version or signing change was made in this work.

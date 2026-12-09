@@ -35,10 +35,11 @@ import {videoPreviewPlayhead} from './core/video-preview-playback';
 import {hasPhotoFinishEffect,invalidatePhotoFinish,isValidPhotoFinishSettings} from './core/photo-finish';
 import {supportsFileShare,shareExport,isIOSWebBrowser} from './export-share';
 import './editor-preview.css';
+import {desktopVideoItem,type DesktopVideoItem,type DesktopVideoOpen,type DesktopVideoRecord} from './desktop-video-library';
 
 import type {PhotoInfo,PhotoResolution,PhotoDevice} from './core/photo-size';
 
-interface Photo extends StoredPhoto { url:string; past:Recipe[]; future:Recipe[] }
+type Photo=(StoredPhoto & {url:string;past:Recipe[];future:Recipe[];desktopVideoStatus?:never;desktopRecipeError?:never})|DesktopVideoItem;
 type FolderBrowser=AndroidPhotoFolder&{index:number;loaded:Map<number,string>};
 type Sample = { name:string; label:string };
 const labelFor=(name:string)=>name.replace(/^IMG_\w+-/,'').replace(/\.[^.]+$/,'');
@@ -190,6 +191,9 @@ export default function App() {
   const exportTarget=useRef<{name:string;kind:'photo'|'video';folder?:LocalDirectoryHandle;cameraId?:string;cameraUri?:string;share?:boolean}|null>(null),librarySwitchLock=useRef(false);
   const desktopOutput=useRef<string|null>(null);
   const desktopOutputTokens=useRef(new Set<string>());
+  const desktopSourceTokens=useRef(new Set<string>());
+  const desktopPickerBusy=useRef(false);
+  function closeDesktopSource(token:string){desktopSourceTokens.current.delete(token);void desktopFiles()?.invoke('closeSource',{token}).catch(()=>{});}
   function discardDesktopOutput(token=desktopOutput.current){if(!token)return;if(desktopOutput.current===token)desktopOutput.current=null;void desktopFiles()?.invoke('cancel',{token}).catch(()=>{}).finally(()=>desktopOutputTokens.current.delete(token));}
   const [shareReady,setShareReady]=useState<{blob:Blob;name:string}|null>(null);
   const [iosWebSave,setIosWebSave]=useState<{blob:Blob;name:string}|null>(null);
@@ -259,7 +263,7 @@ export default function App() {
   function reopenPhoto(mode:PhotoResolution){if(!active||exporting||saving)return;setResolutions(previous=>new Map(previous).set(active,mode));setPhotoReload(n=>n+1);}
   const photoIndex=folderBrowser?folderBrowser.index:photos.findIndex(p=>p.id===active);
   const photoCount=folderBrowser?folderBrowser.photos.length:photos.length;
-  const canEdit=!!recipe && ready && !busy && !exporting && !saving && !folderLoading && !customOpen && !iosWebSave;
+  const canEdit=!!recipe && !photo?.desktopRecipeError && ready && !busy && !exporting && !saving && !folderLoading && !customOpen && !iosWebSave;
   const finishSettings=recipe?.adaptiveFinish;
   const photoFinishApplied=!!finishSettings&&isValidPhotoFinishSettings(finishSettings)&&hasPhotoFinishEffect(finishSettings);
   const canExport=canEdit&&!rendering&&(!video||capabilities.videoExport)&&(capabilities.platform!=='ios'||capabilities.nativeMediaSave);
@@ -273,7 +277,7 @@ export default function App() {
   const comparisonFrameWidth=fitWidth*zoom,comparisonHitboxWidth=Math.min(44,comparisonFrameWidth);
   const comparisonHitboxCenter=clamp(comparisonFrameWidth*divider/100,comparisonHitboxWidth/2,comparisonFrameWidth-comparisonHitboxWidth/2);
   const comparisonHitboxLeft=comparisonFrameWidth?comparisonHitboxCenter/comparisonFrameWidth*100:50;
-  const persist=(p:Photo)=>{if(rangePreviewIds.current.has(p.id)||settledRangeIds.current.has(p.id)||removedPhotoIds.current.has(p.id)||clearingCollectionRef.current||(!photoRef.current.some(item=>item.id===p.id)&&!pendingPhotoWrites.current.has(p.id)))return;if(p.nativeCapture){if(p.recipe)void setIOSCaptureRecipe(p.id,p.recipe as unknown as Record<string,unknown>).catch(()=>setStorageWarning(true));return;}const {id,file,recipe,thumbnail,addedAt,cameraCapture,sourceUri}=p;savePhoto({id,file,recipe,thumbnail,addedAt,cameraCapture,sourceUri}).catch(()=>setStorageWarning(true)).finally(()=>{if(!photoRef.current.some(item=>item.id===id))pendingPhotoWrites.current.delete(id);});};
+  const persist=(p:Photo)=>{if(p.desktopRecipeError||rangePreviewIds.current.has(p.id)||settledRangeIds.current.has(p.id)||removedPhotoIds.current.has(p.id)||clearingCollectionRef.current||(!photoRef.current.some(item=>item.id===p.id)&&!pendingPhotoWrites.current.has(p.id)))return;if(p.desktopVideoStatus){const {id,recipe,thumbnail}=p;void desktopFiles()?.invoke('saveVideoEdits',{id,recipe,thumbnail}).catch(()=>setStorageWarning(true));return;}if(p.nativeCapture){if(p.recipe)void setIOSCaptureRecipe(p.id,p.recipe as unknown as Record<string,unknown>).catch(()=>setStorageWarning(true));return;}const {id,file,recipe,thumbnail,addedAt,cameraCapture,sourceUri}=p;savePhoto({id,file,recipe,thumbnail,addedAt,cameraCapture,sourceUri}).catch(()=>setStorageWarning(true)).finally(()=>{if(!photoRef.current.some(item=>item.id===id))pendingPhotoWrites.current.delete(id);});};
   function disposeHdrWorkingCopy(id:string){hdrWorkingCopies.current.delete(id);}
   function disposeHdrWorkingCopies(){hdrWorkingCopies.current.clear();}
   async function cancelHdrWorkingCopy(){const id=hdrJobId.current;if(id)await cancelAndroidHdrWorkingCopy(id);}
@@ -304,7 +308,7 @@ export default function App() {
       });
       const stale=currentById;
       for(const item of entries)stale.delete(item.id);
-      for(const item of stale.values())URL.revokeObjectURL(item.url);
+      for(const item of stale.values())if(item.url)URL.revokeObjectURL(item.url);
       setPhotos(current=>newestPhotos([...current.filter(item=>!item.nativeCapture),...entries]));
       for(const item of pending)if(visible.some(entry=>entry.id===item.id))await acknowledgeIOSCapture(item.id).catch(()=>setStorageWarning(true));
       if(iosSyncSelectLatest.current&&!iosSyncAgain.current){iosSyncSelectLatest.current=false;if(entries.length){setReady(false);setActive(entries[0].id);cameraLastCapture.current=entries[0].id;}}
@@ -426,7 +430,7 @@ export default function App() {
   async function updateApp(){
     if(updating||exporting||saving)return;setUpdating(true);
     try{
-      const saveCurrent=async()=>{const current=photoRef.current.find(p=>p.id===activeRef.current);if(current){const {id,file,recipe,thumbnail,addedAt,cameraCapture,sourceUri}=current;await savePhoto({id,file,recipe,thumbnail,addedAt,cameraCapture,sourceUri});}};await saveCurrent();
+      const saveCurrent=async()=>{const current=photoRef.current.find(p=>p.id===activeRef.current);if(!current||current.desktopRecipeError)return;if(current.desktopVideoStatus){const {id,recipe,thumbnail}=current;await desktopFiles()?.invoke('saveVideoEdits',{id,recipe,thumbnail});return;}const {id,file,recipe,thumbnail,addedAt,cameraCapture,sourceUri}=current;await savePhoto({id,file,recipe,thumbnail,addedAt,cameraCapture,sourceUri});};await saveCurrent();
       if(import.meta.env.DEV){location.reload();return;}
       if(!capabilities.webServiceWorkerUpdates)return;
       if(await activateWebUpdate(import.meta.env.BASE_URL)){await saveCurrent();location.reload();}else notify(t("You already have the latest version."));
@@ -470,6 +474,22 @@ export default function App() {
     if(!input)return;
     input.accept=browse&&capabilities.platform==='web'?'':'image/jpeg,image/png,image/heic,image/heif,image/dng,image/x-adobe-dng,video/mp4,video/quicktime,.heic,.heif,.dng,.mp4,.mov';
     input.click();
+  }
+  async function pickDesktopVideo(relink?:DesktopVideoItem){
+    const bridge=desktopFiles();
+    if(!bridge||desktopPickerBusy.current||clearingCollectionRef.current||exporting||saving||busy)return;
+    desktopPickerBusy.current=true;
+    const epoch=collectionEpoch.current;
+    setSaving(true);
+    try{
+      const record:DesktopVideoRecord|null=await (relink?bridge.invoke('relinkVideo',{id:relink.id}):bridge.invoke('pickVideo'));
+      if(!record||epoch!==collectionEpoch.current)return;
+      const item=desktopVideoItem(record);
+      setPhotos(all=>newestPhotos(all.some(p=>p.id===item.id)?all.map(p=>p.id===item.id&&p.desktopVideoStatus?{...p,file:item.file,desktopVideoStatus:item.desktopVideoStatus}:p):[...all,item]));
+      setFolderBrowser(null);setReady(false);setActive(item.id);setPhotoReload(value=>value+1);
+    }catch(error){
+      if(epoch===collectionEpoch.current)notify(relink?t('Could not relink the video. Choose the original file.'):t('Could not open the selected video.'));
+    }finally{desktopPickerBusy.current=false;setSaving(false);}
   }
   async function saveCameraCapture(file:File,recipe:Recipe,details?:CameraCaptureDetails):Promise<CameraSaveResult> {
     // Corrected video is the editable source; do not apply its capture correction twice.
@@ -522,7 +542,18 @@ export default function App() {
   useEffect(()=>{
     if(initialized.current)return;initialized.current=true;
     const loadEpoch=collectionEpoch.current;
-    promoteSharedPhotos().then(()=>listPhotos()).then(items=>{if(loadEpoch!==collectionEpoch.current)return;setPhotos(all=>newestPhotos([...items.filter(p=>!photoRef.current.some(existing=>existing.id===p.id)).map(p=>({...p,url:URL.createObjectURL(p.file),past:[],future:[]})),...all]));if(items.length){const shared=new URLSearchParams(location.search).get('shared');setActive(current=>current??items.find(p=>p.id===shared)?.id??items[0].id);}}).catch(()=>setStorageWarning(true));
+    function restore(items:Photo[]){
+      if(loadEpoch!==collectionEpoch.current)return;
+      setPhotos(all=>{
+        const current=new Set(all.map(p=>p.id));
+        const incoming=items.filter(p=>!current.has(p.id)&&!removedPhotoIds.current.has(p.id));
+        for(const p of items)if(!incoming.includes(p)&&p.url)URL.revokeObjectURL(p.url);
+        return newestPhotos([...incoming,...all]);
+      });
+      if(items.length){const shared=new URLSearchParams(location.search).get('shared');setActive(current=>current??items.find(p=>!removedPhotoIds.current.has(p.id)&&p.id===shared)?.id??items.find(p=>!removedPhotoIds.current.has(p.id))?.id??null);}
+    }
+    void promoteSharedPhotos().then(()=>listPhotos()).then(items=>{if(loadEpoch===collectionEpoch.current)restore(items.map(p=>({...p,url:URL.createObjectURL(p.file),past:[],future:[]})));}).catch(()=>setStorageWarning(true));
+    void desktopFiles()?.invoke('listVideos').then((items:DesktopVideoRecord[])=>restore(newestPhotos(items.map(desktopVideoItem)))).catch(()=>setStorageWarning(true));
     if(isIOSCameraAvailable())void syncIOSCaptureRecords(false).catch(()=>setStorageWarning(true));
     if(import.meta.env.DEV) fetch('/__samples').then(r=>r.json()).then((names:string[])=>setSamples(names.map(name=>({name,label:labelFor(name)})))).catch(()=>{});
     const receive=(event:MessageEvent)=>{if(event.data?.type!=='shared-photos')return;const epoch=collectionEpoch.current;if(clearingCollectionRef.current){if(event.data.id)deferredShareIds.current.add(event.data.id);return;}promoteSharedPhotos(event.data.id?[event.data.id]:undefined).then(()=>listPhotos()).then(items=>{if(epoch!==collectionEpoch.current)return;const ids=new Set(photoRef.current.map(p=>p.id)),added=items.filter(p=>!ids.has(p.id));setPhotos(all=>{const current=new Set(all.map(p=>p.id));return newestPhotos([...all,...added.filter(p=>!current.has(p.id)).map(p=>({...p,url:URL.createObjectURL(p.file),past:[],future:[]}))]);});if(!librarySwitchLock.current&&event.data.id&&items.some(p=>p.id===event.data.id))setActive(event.data.id);}).catch(()=>setStorageWarning(true));};
@@ -539,8 +570,15 @@ export default function App() {
       if(disposed){data.bitmap?.close();data.original?.close();return;}
       if(data.type==='desktop-io'){
         const bridge=desktopFiles();
-        if(!bridge||event.currentTarget!==v||!['read','write','finalize','cancel'].includes(data.action)||!desktopOutputTokens.current.has(data.args?.token)){v.postMessage({type:'desktop-io-result',id:data.id,error:'Desktop file access unavailable.'});return;}
-        void bridge.invoke(data.action,data.args).then(value=>{if(!disposed)v.postMessage({type:'desktop-io-result',id:data.id,value});},error=>{if(!disposed)v.postMessage({type:'desktop-io-result',id:data.id,error:String(error)});});
+        const token=data.args?.token;
+        const sourceRead=data.action==='read'&&desktopSourceTokens.current.has(token);
+        const outputOp=['read','write','finalize','cancel'].includes(data.action)&&desktopOutputTokens.current.has(token);
+        if(!bridge||event.currentTarget!==v||(!sourceRead&&!outputOp)){v.postMessage({type:'desktop-io-result',id:data.id,error:'Desktop file access unavailable.'});return;}
+        void bridge.invoke(data.action,data.args).then(value=>{if(!disposed)v.postMessage({type:'desktop-io-result',id:data.id,value});},error=>{
+          if(disposed)return;
+          const message=String(error);
+          v.postMessage({type:'desktop-io-result',id:data.id,error:message,...(sourceRead&&message.includes('Source changed; reopen it.')?{code:'desktop-source-changed'}:{})});
+        });
         return;
       }
       if(data.type==='custom-ready') {
@@ -573,7 +611,7 @@ export default function App() {
       if(data.type==='hdr-needed'){
         if(data.gen!==generation.current)return;
         const current=photoRef.current.find(item=>item.id===activeRef.current);
-        if(!current){setBusy('');setRendering(false);return;}
+        if(!current||current.desktopVideoStatus){setBusy('');setRendering(false);return;}
         if(!isAndroid()){
           setBusy('');setRendering(false);setReady(false);
           notify(presentMediaError(new PlatformLimitError('hdr-unsupported',currentMediaPlatform())));
@@ -611,6 +649,7 @@ export default function App() {
         if(!settings.fit.active)notify(t('No reliable finish could be estimated.'));
       }
       else if(data.type==='loaded') {
+        const loadedId=activeRef.current;
         setPhotoInfo(data.photo??null);setPhotoRetry(false);
         setAnalysis(data.analysis);setDimensions([data.width,data.height]);setVideoInfo(data.video?{...data.video,hdrToneMapped:hdrWorkingCopies.current.has(activeRef.current??'')}:null);setBusy('');setReady(true);expandedGesture.current.points.clear();expandedGesture.current.pinched=false;expandedGesture.current.picker=false;setZoom(1);
         const c=originalCanvas.current;
@@ -618,10 +657,12 @@ export default function App() {
           const edited=editedCanvas.current;if(edited){edited.width=c.width;edited.height=c.height;edited.getContext('2d')!.drawImage(c,0,0);}}
         else {pendingBitmap.current?.close();pendingBitmap.current=data.original;}
         if(c)data.original.close();
-        const thumbnailCanvas=document.createElement('canvas');thumbnailCanvas.width=160;thumbnailCanvas.height=Math.round(160*data.height/data.width);
+        const thumbnailCanvas=document.createElement('canvas');
+        const thumbnailScale=160/(photoRef.current.find(p=>p.id===loadedId)?.desktopVideoStatus?Math.max(data.width,data.height):data.width);
+        thumbnailCanvas.width=Math.max(1,Math.round(data.width*thumbnailScale));thumbnailCanvas.height=Math.max(1,Math.round(data.height*thumbnailScale));
         if(c)thumbnailCanvas.getContext('2d')!.drawImage(c,0,0,thumbnailCanvas.width,thumbnailCanvas.height);
         const thumbnail=c?thumbnailCanvas.toDataURL('image/jpeg',.75):undefined;
-        setPhotos(all=>all.map(p=>{if(p.id!==activeRef.current)return p;let next=p.recipe??(data.video?makeVideoRecipe(data.analysis):makePhotoRecipe(data.analysis));return {...p,recipe:next,thumbnail:p.cameraCapture||p.nativeCapture?(p.thumbnail??thumbnail):(thumbnail??p.thumbnail)};}));
+        setPhotos(all=>all.map(p=>{if(p.id!==loadedId||p.desktopRecipeError)return p;let next=p.recipe??(data.video?makeVideoRecipe(data.analysis):makePhotoRecipe(data.analysis));return {...p,recipe:next,thumbnail:p.cameraCapture||p.nativeCapture?(p.thumbnail??thumbnail):(thumbnail??p.thumbnail)};}));
       } else if(data.type==='neutral-picked'&&data.request===neutralRequest.current) {
         if(!data.neutral){notify(t("Choose a midtone white or grey area, away from deep shadows and bright highlights."));}
         else {update(r=>({...r,manual:{...r.manual,neutral:data.neutral}}));notify(t("Neutral point applied. Undo if the selected area was not white or grey."));}
@@ -636,6 +677,14 @@ export default function App() {
         if(data.desktopOutput)void finishDesktopExport(data.desktopOutput.token,data.metadataWarning);
         else void finishExport(data.blob,data.metadataWarning);
       } else if(data.type==='error') {
+        const source=photoRef.current.find(item=>item.id===activeRef.current);
+        if(source?.desktopVideoStatus&&data.code==='desktop-source-changed'){
+          if(data.operation==='export')discardDesktopOutput();
+          clearPreviewRenderQueue();pauseVideoPreview();setBusy('');setExporting(false);setRendering(false);setReady(false);setModelStatus('');
+          for(const token of desktopSourceTokens.current)closeDesktopSource(token);
+          setPhotos(all=>all.map(item=>item.id===source.id&&item.desktopVideoStatus?{...item,desktopVideoStatus:'changed'}:item));
+          return;
+        }
         if(data.operation==='finish'){
           const pending=photoFinishTarget.current;
           if(!pending||data.request!==pending.request||data.gen!==pending.gen||activeRef.current!==pending.photoId)return;
@@ -734,7 +783,7 @@ export default function App() {
       setBusy(clip?t('Opening video…'):t('Opening photo…'));setReady(false);setRendering(true);
       void readIOSCaptureFile(p.nativeCapture.descriptor,'source',controller.signal).then(file=>{
         if(controller.signal.aborted||token!==generation.current||epoch!==collectionEpoch.current||activeRef.current!==p.id)return;
-        setPhotos(all=>all.map(item=>item.id===p.id?{...item,file,nativeCapture:{...item.nativeCapture!,loaded:true}}:item));
+        setPhotos(all=>all.map(item=>item.id===p.id&&!item.desktopVideoStatus?{...item,file,nativeCapture:{...item.nativeCapture!,loaded:true}}:item));
         setPhotoReload(n=>n+1);
       }).catch(error=>{
         if(controller.signal.aborted||token!==generation.current)return;
@@ -748,9 +797,27 @@ export default function App() {
     const loadGeneration=++generation.current;autoEnhancementRequest.current=null;photoFinishTarget.current=null;setShareReady(null);setIosWebSave(null);setPhotoInfo(null);setPhotoRetry(false);setVideoInfo(null);setPreviewTime(0);setKeepAudio(true);setModelStatus('');setReady(false);setRendering(true);setAnalysis(null);setBusy(clip?t("Opening video…"):isRaw(p.file)?t("Developing DNG locally…"):/\.hei[cf]$/i.test(p.file.name)?t("Decoding HEIC locally…"):t("Opening photo…"));setEyedropper(false);
     (clip?photoProcessor.current:videoProcessor.current)?.postMessage({type:'unload',gen:generation.current});
     if(customFile&&customModel)worker.current?.postMessage({type:'custom-model',gen:generation.current,permission:true,blob:customFile,name:customModel.name,inputRange:customModel.inputRange,outputRange:customModel.outputRange,silent:true,expectedConfig:customModel});
-    const hdrCopy=hdrWorkingCopies.current.get(p.id);
-    worker.current?.postMessage({type:'load',gen:loadGeneration,blob:hdrCopy?.file??p.file,photoResolution,photoDevice,platform:currentMediaPlatform()});
-    return ()=>{const conversion=hdrActive.current;if(conversion?.generation===loadGeneration){hdrActive.current=null;void cancelHdrWorkingCopy();}const previous=photoRef.current.find(item=>item.id===active);if(previous?.recipe)persist(previous);if(previous?.nativeCapture?.loaded&&previous.previewFile&&!clearingCollectionRef.current)setPhotos(all=>all.map(item=>item.id===previous.id?{...item,file:previous.previewFile!,nativeCapture:{...item.nativeCapture!,loaded:false}}:item));};
+    let obsolete=false,sourceToken:string|undefined;
+    if(p.desktopVideoStatus){
+      const bridge=desktopFiles(),processor=worker.current;
+      processor?.postMessage({type:'unload',gen:loadGeneration});
+      if(p.desktopRecipeError){setBusy('');setRendering(false);return;}
+      const stale=()=>obsolete||loadGeneration!==generation.current||activeRef.current!==p.id||worker.current!==processor;
+      const fail=()=>{if(stale())return;setBusy('');setRendering(false);setPhotoRetry(true);notify(t('Could not open the selected video.'));};
+      if(!bridge||!processor)fail();
+      else void bridge.invoke('openVideo',{id:p.id}).then((opened:DesktopVideoOpen)=>{
+        if(opened.status==='ready'&&stale()){closeDesktopSource(opened.source.token);return;}
+        if(stale())return;
+        setPhotos(all=>all.map(item=>item.id===p.id&&item.desktopVideoStatus?{...item,desktopVideoStatus:opened.status}:item));
+        if(opened.status!=='ready'){setBusy('');setRendering(false);return;}
+        sourceToken=opened.source.token;desktopSourceTokens.current.add(sourceToken);
+        processor.postMessage({type:'load',gen:loadGeneration,desktopSource:opened.source,platform:currentMediaPlatform()});
+      }).catch(fail);
+    }else{
+      const hdrCopy=hdrWorkingCopies.current.get(p.id);
+      worker.current?.postMessage({type:'load',gen:loadGeneration,blob:hdrCopy?.file??p.file,photoResolution,photoDevice,platform:currentMediaPlatform()});
+    }
+    return ()=>{obsolete=true;if(sourceToken)closeDesktopSource(sourceToken);const conversion=hdrActive.current;if(conversion?.generation===loadGeneration){hdrActive.current=null;void cancelHdrWorkingCopy();}const previous=photoRef.current.find(item=>item.id===active);if(previous?.recipe)persist(previous);if(previous?.nativeCapture?.loaded&&previous.previewFile&&!clearingCollectionRef.current)setPhotos(all=>all.map(item=>item.id===previous.id&&!item.desktopVideoStatus?{...item,file:previous.previewFile!,nativeCapture:{...item.nativeCapture!,loaded:false}}:item));};
   },[active,photoResolution,photoReload,cameraOpen,batchOpen,processorEpoch]);
   useEffect(()=>{
     if(ready&&pendingBitmap.current&&originalCanvas.current){const b=pendingBitmap.current,c=originalCanvas.current;c.width=b.width;c.height=b.height;c.getContext('2d')!.drawImage(b,0,0);b.close();pendingBitmap.current=null;}
@@ -1020,24 +1087,24 @@ export default function App() {
     if(gesture.points.size===0){gesture.pinched=false;gesture.moved=false;gesture.picker=false;gesture.comparison=false;gesture.startDistance=0;gesture.lastPoint=null;}
     try{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}catch{/* Pointer capture may already be released by the browser. */}
   }
-  async function readRecipe(e:ChangeEvent<HTMLInputElement>){const file=e.target.files?.[0],targetId=activeRef.current;e.target.value='';if(!file||!targetId)return;try{if(file.size>20000)throw new Error(t("Recipe file is too large."));const next=parseRecipe(JSON.parse(await file.text())),target=photoRef.current.find(p=>p.id===targetId);if(!target)return;if(video&&next.balancedAfterAI)throw new Error(t("Balanced after AI is available for photos only."));if(video&&next.adaptiveFinish)throw new Error(t("Photo finish is available for photos only."));if(video&&next.crop)throw new Error(t('Crop is available for photos only.'));if(photoFinishTarget.current?.photoId===targetId){photoFinishTarget.current=null;latest.current=++request.current;setBusy('');}const updated={...target,recipe:next,past:target.recipe?[...target.past.slice(-59),clone(target.recipe)]:target.past,future:[]};setPhotos(all=>all.map(p=>p.id===targetId?{...p,recipe:next,past:p.recipe?[...p.past.slice(-59),clone(p.recipe)]:p.past,future:[]}:p));persist(updated);notify(t("Recipe applied."));}catch(err){notify(err instanceof Error?message(err.message):t("Could not read the recipe."));}}
+  async function readRecipe(e:ChangeEvent<HTMLInputElement>){const file=e.target.files?.[0],targetId=activeRef.current;e.target.value='';if(!file||!targetId)return;try{if(file.size>20000)throw new Error(t("Recipe file is too large."));const next=parseRecipe(JSON.parse(await file.text())),target=photoRef.current.find(p=>p.id===targetId);if(!target||target.desktopRecipeError)return;if(video&&next.balancedAfterAI)throw new Error(t("Balanced after AI is available for photos only."));if(video&&next.adaptiveFinish)throw new Error(t("Photo finish is available for photos only."));if(video&&next.crop)throw new Error(t('Crop is available for photos only.'));if(photoFinishTarget.current?.photoId===targetId){photoFinishTarget.current=null;latest.current=++request.current;setBusy('');}const updated={...target,recipe:next,past:target.recipe?[...target.past.slice(-59),clone(target.recipe)]:target.past,future:[]};setPhotos(all=>all.map(p=>p.id===targetId?{...p,recipe:next,past:p.recipe?[...p.past.slice(-59),clone(p.recipe)]:p.past,future:[]}:p));persist(updated);notify(t("Recipe applied."));}catch(err){notify(err instanceof Error?message(err.message):t("Could not read the recipe."));}}
   const [cameraArchiveBusy,setCameraArchiveBusy]=useState(false);
   const sourceCheckBusy=useRef(false),sourceCleanup=useRef<()=>Promise<void>>(async()=>{});
   function detachPhotos(ids:Set<string>){
     if(!ids.size)return;
     const current=photoRef.current,remaining=current.filter(p=>!ids.has(p.id));
-    for(const p of current)if(ids.has(p.id)){disposeHdrWorkingCopy(p.id);URL.revokeObjectURL(p.url);pendingPhotoWrites.current.delete(p.id);}
+    for(const p of current)if(ids.has(p.id)){disposeHdrWorkingCopy(p.id);if(p.url)URL.revokeObjectURL(p.url);pendingPhotoWrites.current.delete(p.id);}
     if(activeRef.current&&ids.has(activeRef.current)){
       clearPreviewRenderQueue();const gen=++generation.current;worker.current?.postMessage({type:'unload',gen});setBusy('');setReady(false);setRendering(false);setAnalysis(null);setPhotoInfo(null);setPhotoRetry(false);setVideoInfo(null);setActive(remaining[0]?.id??null);
     }
     photoRef.current=remaining;setPhotos(remaining);if(folderBrowser)setFolderBrowser(null);
   }
   async function removePhoto(p:Photo){
-    if(exporting||saving||folderLoading||clearingCollectionRef.current)return;
+    if(exporting||saving||folderLoading||desktopPickerBusy.current||clearingCollectionRef.current)return;
     if(p.nativeCapture){setCaptureRemovalError('');setPendingCaptureRemoval(p);return;}
     if(p.cameraCapture&&!window.confirm(t(p.cameraCapture.uri?'Delete this camera photo from the gallery and ClearWater? Its original and edits will also be deleted.':'Delete this camera original and its edits?')))return;
     setSaving(true);
-    try{if(p.nativeCapture){await setIOSCaptureVisible(p.id,false);removedPhotoIds.current.add(p.id);detachPhotos(new Set([p.id]));}else{if(p.cameraCapture?.uri)await deleteAndroidCameraCapture(p.cameraCapture.uri);removedPhotoIds.current.add(p.id);await deletePhoto(p.id);detachPhotos(new Set([p.id]));}}
+    try{if(p.desktopVideoStatus){removedPhotoIds.current.add(p.id);await desktopFiles()?.invoke('forgetVideo',{id:p.id});detachPhotos(new Set([p.id]));}else if(p.nativeCapture){await setIOSCaptureVisible(p.id,false);removedPhotoIds.current.add(p.id);detachPhotos(new Set([p.id]));}else{if(p.cameraCapture?.uri)await deleteAndroidCameraCapture(p.cameraCapture.uri);removedPhotoIds.current.add(p.id);await deletePhoto(p.id);detachPhotos(new Set([p.id]));}}
     catch{removedPhotoIds.current.delete(p.id);notify(t(p.nativeCapture?'Could not remove this camera item. Its private source is kept.':p.cameraCapture?'Could not delete the camera photo. Your original and edits are kept.':'Could not remove this collection item.'));}
     finally{setSaving(false);}
   }
@@ -1133,15 +1200,29 @@ export default function App() {
   },[exporting,saving,busy,folderLoading,customOpen,customLoading,hdrConverting,cameraArchiveBusy,saveDialog,cameraOpen,closeAbout]);
   useLaunchMode(handleLaunchMode);
   async function clearCollection(){
-    if(clearBlocked||clearingCollectionRef.current)return;
+    if(clearBlocked||desktopPickerBusy.current||clearingCollectionRef.current)return;
     clearingCollectionRef.current=true;setClearingCollection(true);setClearError('');collectionEpoch.current++;
     clearPreviewRenderQueue();const gen=++generation.current;photoProcessor.current?.postMessage({type:'unload',gen});videoProcessor.current?.postMessage({type:'unload',gen});
     folderRequest.current++;setFolderLoading(false);
     try{
       for(const p of photoRef.current)if(p.nativeCapture)await setIOSCaptureVisible(p.id,false);
       const current=photoRef.current.find(p=>p.id===activeRef.current);if(current?.cameraCapture){const {id,file,recipe,thumbnail,addedAt,cameraCapture,sourceUri}=current;await savePhoto({id,file,recipe,thumbnail,addedAt,cameraCapture,sourceUri});}
-      await clearPhotos();
-      for(const p of photoRef.current){disposeHdrWorkingCopy(p.id);URL.revokeObjectURL(p.url);}
+      const desktop=desktopFiles();
+      if(desktop){
+        const [browserResult,desktopResult]=await Promise.allSettled([clearPhotos(),desktop.invoke('clearVideos')]);
+        if(browserResult.status==='rejected'||desktopResult.status==='rejected'){
+          const [browserRows,desktopRows]=await Promise.allSettled([listPhotos(),desktop.invoke('listVideos') as Promise<DesktopVideoRecord[]>]);
+          const remaining=new Set([
+            ...(browserRows.status==='fulfilled'?browserRows.value.map(p=>p.id):photoRef.current.filter(p=>!p.desktopVideoStatus&&browserResult.status==='rejected').map(p=>p.id)),
+            ...(desktopRows.status==='fulfilled'?desktopRows.value.map(p=>p.id):photoRef.current.filter(p=>p.desktopVideoStatus&&desktopResult.status==='rejected').map(p=>p.id)),
+          ]);
+          detachPhotos(new Set(photoRef.current.filter(p=>!remaining.has(p.id)).map(p=>p.id)));
+          setPhotoReload(n=>n+1);
+          setClearError(t('Could not clear the entire collection. Remaining items are shown.'));
+          return;
+        }
+      }else await clearPhotos();
+      for(const p of photoRef.current){disposeHdrWorkingCopy(p.id);if(p.url)URL.revokeObjectURL(p.url);}
       disposeHdrWorkingCopies();pendingBitmap.current?.close();pendingBitmap.current=null;
       for(const canvas of [originalCanvas.current,editedCanvas.current])if(canvas){canvas.width=1;canvas.height=1;delete canvas.dataset.generation;delete canvas.dataset.request;}
       pendingPhotoWrites.current.clear();removedPhotoIds.current.clear();setPhotos([]);setActive(null);setFolderBrowser(null);setResolutions(new Map());setReady(false);setRendering(false);setAnalysis(null);setPhotoInfo(null);setPhotoRetry(false);setVideoInfo(null);setPreviewTime(0);setBusy('');setModelStatus('');setHdrConverting(false);setHdrProgress(0);setEyedropper(false);setZoom(1);setCompare(true);setDivider(50);setShowOriginal(false);setExpanded(false);setSaveDialog(false);setShareReady(null);setIosWebSave(null);
@@ -1200,7 +1281,7 @@ export default function App() {
   galleryActions.current={select:selectPhoto,remove:id=>{const item=photoRef.current.find(p=>p.id===id);if(item)void removePhoto(item);}};
   return <><div hidden={about||cameraOpen||settingsOpen} inert={batchOpen||cropOpen} className={`app-shell editor-preview ${expanded?'expanded-photo':''} ${adjustmentsOpen?'adjustments-open':''}`} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!exporting&&!folderLoading)addFiles(Array.from(e.dataTransfer.files));}}>
     <header className="topbar"><div className="brand-cluster"><a className="brand" href={import.meta.env.BASE_URL} aria-label={t("ClearWater home")}><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}icon-192.png`} alt=""/></span><span>clearwater<span className="brand-dot">.</span></span></a>{capabilities.webServiceWorkerUpdates&&<WebUpdateHint disabled={updating||exporting||saving||customLoading||folderLoading} updating={updating} onUpdate={updateApp}/>}<button className="settings-launch" aria-label={t("Settings")} title={t("Settings")} onClick={()=>setSettingsOpen(true)}><SettingsIcon size={17}/></button></div><a className="edition about-nav" href="#about">{t("About & guide")}</a>
-      <div className="top-actions"><span className="private-note"><LockKeyhole size={12}/> {t("Stays on your device")}</span><button className="button secondary batch-launch" title={t('Batch process photos')} aria-label={t('Batch process photos')} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>setBatchOpen(true)}><Layers3 size={16}/><span>{t('Batch')}</span></button>{capabilities.webStreamCamera?<button className="button secondary camera-launch" title={t("Camera")} aria-label={t("Camera")} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>{cameraSession.current++;cameraLastCapture.current=null;setCameraOpen(true);}}><CameraIcon size={16}/></button>:capabilities.nativeCamera?<button className="button secondary camera-launch" title={t("Camera")} aria-label={t("Camera")} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>void launchIOSCamera()}><CameraIcon size={16}/></button>:<button className="button secondary camera-launch" title={t("Native camera is unavailable in this iOS build.")} aria-label={t("Native camera is unavailable in this iOS build.")} disabled><CameraIcon size={16}/></button>}<button className="button secondary" disabled={exporting||folderLoading} onClick={()=>openImport()}><Plus size={16}/> {t("Open files")}</button>{capabilities.platform==='android'&&<button className="button secondary" aria-label={t("Open folder")} title={t("Open folder")} disabled={!!busy||exporting||folderLoading||customOpen} onClick={openPhotoFolder}><FolderOpen size={16}/> {t("Open folder")}</button>}{photo?.nativeCapture&&video&&(!capabilities.videoExport||!canEdit)?<button className="button primary" aria-label={t('Share or save…')} disabled={saving||exporting} onClick={()=>void shareNativeVideo()}><Download size={16}/><span className="export-action-label">{t('Share or save…')}</span></button>:<button className="button primary" aria-label={photo?.cameraCapture?.uri?t("Save to gallery"):capabilities.platform==='ios'||iosWeb?t("Share or save…"):video?t("Export video"):t("Export photo")} disabled={!canEdit||rendering||(video&&!capabilities.videoExport)||(!video&&capabilities.platform==='ios'&&!capabilities.nativeMediaSave)} onClick={()=>exportPhoto(false,false,false,!!photo?.cameraCapture?.uri)}><Download size={16}/><span className="export-action-label">{photo?.cameraCapture?.uri?t("Save to gallery"):capabilities.platform==='ios'||iosWeb?t("Share or save…"):video?t("Export video"):t("Export photo")}</span></button>}{supportsFileShare()&&<button className="button secondary" aria-label={shareReady?t("Share now"):t("Share file")} disabled={!canEdit||rendering||exporting||saving} onClick={()=>shareReady?void shareReadyFile():void exportPhoto(false,false,false,false,true)}><Upload size={16}/><span className="export-action-label">{shareReady?t("Share now"):t("Share file")}</span></button>}</div></header>
+      <div className="top-actions"><span className="private-note"><LockKeyhole size={12}/> {t("Stays on your device")}</span><button className="button secondary batch-launch" title={t('Batch process photos')} aria-label={t('Batch process photos')} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>setBatchOpen(true)}><Layers3 size={16}/><span>{t('Batch')}</span></button>{capabilities.webStreamCamera?<button className="button secondary camera-launch" title={t("Camera")} aria-label={t("Camera")} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>{cameraSession.current++;cameraLastCapture.current=null;setCameraOpen(true);}}><CameraIcon size={16}/></button>:capabilities.nativeCamera?<button className="button secondary camera-launch" title={t("Camera")} aria-label={t("Camera")} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>void launchIOSCamera()}><CameraIcon size={16}/></button>:<button className="button secondary camera-launch" title={t("Native camera is unavailable in this iOS build.")} aria-label={t("Native camera is unavailable in this iOS build.")} disabled><CameraIcon size={16}/></button>}<button className="button secondary" disabled={exporting||folderLoading} onClick={()=>openImport()}><Plus size={16}/> {t("Open files")}</button>{desktopFiles()&&<button className="button secondary" disabled={exporting||saving||!!busy||folderLoading||clearingCollection} title={t("Link a video on disk and keep your edits in ClearWater.")} onClick={()=>void pickDesktopVideo()}><FolderOpen size={16}/> {t("Open video…")}</button>}{capabilities.platform==='android'&&<button className="button secondary" aria-label={t("Open folder")} title={t("Open folder")} disabled={!!busy||exporting||folderLoading||customOpen} onClick={openPhotoFolder}><FolderOpen size={16}/> {t("Open folder")}</button>}{photo?.nativeCapture&&video&&(!capabilities.videoExport||!canEdit)?<button className="button primary" aria-label={t('Share or save…')} disabled={saving||exporting} onClick={()=>void shareNativeVideo()}><Download size={16}/><span className="export-action-label">{t('Share or save…')}</span></button>:<button className="button primary" aria-label={photo?.cameraCapture?.uri?t("Save to gallery"):capabilities.platform==='ios'||iosWeb?t("Share or save…"):video?t("Export video"):t("Export photo")} disabled={!canEdit||rendering||(video&&!capabilities.videoExport)||(!video&&capabilities.platform==='ios'&&!capabilities.nativeMediaSave)} onClick={()=>exportPhoto(false,false,false,!!photo?.cameraCapture?.uri)}><Download size={16}/><span className="export-action-label">{photo?.cameraCapture?.uri?t("Save to gallery"):capabilities.platform==='ios'||iosWeb?t("Share or save…"):video?t("Export video"):t("Export photo")}</span></button>}{supportsFileShare()&&<button className="button secondary" aria-label={shareReady?t("Share now"):t("Share file")} disabled={!canEdit||rendering||exporting||saving} onClick={()=>shareReady?void shareReadyFile():void exportPhoto(false,false,false,false,true)}><Upload size={16}/><span className="export-action-label">{shareReady?t("Share now"):t("Share file")}</span></button>}</div></header>
     <input ref={importInput} className="visually-hidden" type="file" multiple accept="image/jpeg,image/png,image/heic,image/heif,image/dng,image/x-adobe-dng,video/mp4,video/quicktime,.heic,.heif,.dng,.mp4,.mov" aria-label={t("Choose photos")} onChange={e=>{addFiles(Array.from(e.target.files??[]));e.target.value='';}}/>
     <input ref={recipeInput} className="visually-hidden" type="file" accept="application/json,.json" aria-label={t("Choose recipe")} onChange={readRecipe}/>
     <main className="studio">
@@ -1214,6 +1295,8 @@ export default function App() {
         <div className="canvas-toolbar"><div className="photo-navigation"><button aria-label={t("Previous photo")} title={t("Previous photo")} disabled={photoIndex<=0||!!busy||exporting||customOpen||folderLoading} onClick={()=>navigatePhoto(-1)}><ChevronLeft size={16}/></button><span aria-label={t("Photo position")}>{photoIndex<0?'0 / 0':`${photoIndex+1} / ${photoCount}`}</span><button aria-label={t("Next photo")} title={t("Next photo")} disabled={photoIndex<0||photoIndex>=photoCount-1||!!busy||exporting||customOpen||folderLoading} onClick={()=>navigatePhoto(1)}><ChevronRight size={16}/></button></div><div className="filename"><span className="file-dot"/>{photo?.file.name??t("No photo selected")}</div><div className="canvas-tools"><button disabled={!canEdit||!photo?.past.length} aria-label={t("Undo")} title={t("Undo (Ctrl+Z)")} onClick={()=>history('undo')}><Undo2 size={16}/></button><button disabled={!canEdit||!photo?.future.length} aria-label={t("Redo")} title={t("Redo")} onClick={()=>history('redo')}><Redo2 size={16}/></button><span className="tool-separator"/><button className={compare?'active':''} disabled={!ready} onClick={()=>{setCompare(!compare);setEyedropper(false);}} title={t("Before / after comparison")} aria-label={t("Toggle comparison")}><ArrowLeftRight size={16}/></button><button disabled={!canEdit||rendering||video} aria-label={t("Crop photo")} title={t("Crop photo")} onClick={()=>{cropTarget.current=activeRef.current;setEyedropper(false);setCropOpen(true);}}><Crop size={16}/></button><button className={eyedropper?'active':''} disabled={!canEdit} onClick={()=>{setEyedropper(!eyedropper);setCompare(false);}} title={t("Pick a white or grey point")} aria-label={t("Pick neutral point")}><Pipette size={16}/></button></div></div>
         <div className="preview-viewport" onContextMenu={event=>event.preventDefault()}>
         <div className={`stage ${eyedropper?'picking':''} ${zoom>1?'pan-enabled':''}`} ref={stage}>
+          {photo?.desktopRecipeError&&<div className="empty-state"><h1>{t('Saved video recipe could not be opened')}</h1><p>{t('Your saved edits are intact. Open this video in a compatible version of ClearWater to continue.')}</p><button className="button primary" onClick={()=>download(new Blob([JSON.stringify(photo.desktopRecipeError!.raw,null,2)],{type:'application/json'}),'clearwater-saved-recipe.json')}><Download size={16}/>{t('Download saved recipe')}</button></div>}
+          {photo?.desktopVideoStatus&&photo.desktopVideoStatus!=='ready'&&!photo.desktopRecipeError&&!busy&&<div className="empty-state"><h1>{photo.desktopVideoStatus==='missing'?t('Original video is missing'):t('Original video changed')}</h1><p>{t('Relink the original video to continue with your saved edits.')}</p><button className="button primary" disabled={saving||exporting} onClick={()=>void pickDesktopVideo(photo)}>{t('Relink video…')}</button></div>}
           {!photo&&<div className="empty-state"><h1>{t("Photo & video editor")}</h1><p>{t("Open a photo, MP4 or MOV to start.")}</p><div className="empty-state-actions"><button className="button primary" onClick={()=>openImport()}><Upload size={16}/> {t("Choose a photo or video")}</button>{capabilities.platform==='web'&&<button className="button secondary browse-files-button" onClick={()=>openImport(true)}>{t("Browse files")}</button>}</div><small>{t("Or drop photos anywhere in the studio")}</small></div>}
           {photo&&<div className="image-frame" onPointerDown={expandedPointerDown} onPointerMove={expandedPointerMove} onPointerUp={e=>expandedPointerUp(e)} onPointerCancel={e=>expandedPointerUp(e,true)} onLostPointerCapture={e=>expandedPointerUp(e,true)} style={{width:fitWidth*zoom,height:fitWidth/aspect*zoom,visibility:ready?'visible':'hidden'}}>
             <canvas ref={editedCanvas} aria-label={t("Edited photo")} style={cropCanvasStyle}/><div className="original-crop-overlay" style={{clipPath:showOriginal?'none':compare?`inset(0 ${100-divider}% 0 0)`:'inset(0 100% 0 0)'}}><canvas ref={originalCanvas} className="original-canvas" aria-label={t("Original photo")} style={cropCanvasStyle}/></div>

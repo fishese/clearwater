@@ -3,11 +3,13 @@ const fs = require('node:fs/promises');
 const {constants} = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const {randomUUID} = require('node:crypto');
+const {createHash, randomUUID} = require('node:crypto');
 const MAX_CHUNK = 1024 * 1024;
 const MAX_OUTPUT = 16 * 1024 * 1024 * 1024;
 const MAX_SOURCES = 32;
 const MAX_ACTIVE_OUTPUTS = 2;
+// Keep in sync with the desktop import guard in editor/src/core/platform-limits.ts.
+const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
 function integer(value) { return Number.isSafeInteger(value) && value >= 0; }
 function allowed(file) {
   const resolved = path.resolve(file).replaceAll('/', '\\').toLowerCase();
@@ -15,6 +17,68 @@ function allowed(file) {
   if (resolved.startsWith('\\\\.\\') || /^z:/.test(local) || ['d:\\private', 'd:\\privatedata', 'd:\\keystores'].some(root => local === root || local.startsWith(root + '\\'))) throw Error('Restricted file location.');
 }
 function sameFile(a, b) { return a.dev === b.dev && a.ino === b.ino; }
+function identity(stat) {
+  return {dev:String(stat.dev), ino:String(stat.ino), size:Number(stat.size), modified:String(stat.mtimeNs), changed:String(stat.ctimeNs)};
+}
+function sameIdentity(a, b) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.modified === b.modified && a.changed === b.changed;
+}
+function sourceChanged() {
+  return Object.assign(Error('Source changed; reopen it.'), {code:'CLEARWATER_SOURCE_CHANGED'});
+}
+async function checkedOriginal(file) {
+  if (typeof file !== 'string' || !path.isAbsolute(file)) throw Error('Choose a video file.');
+  allowed(file);
+  const actual = await fs.realpath(file);
+  allowed(actual);
+  const stat = await fs.lstat(actual, {bigint:true});
+  if (!stat.isFile()) throw sourceChanged();
+  return {actual, stat, identity:identity(stat)};
+}
+async function openOriginal(file, expected) {
+  const checked = await checkedOriginal(file);
+  if (expected && (checked.actual !== file || !sameIdentity(checked.identity, expected))) throw sourceChanged();
+  if (!integer(checked.identity.size) || checked.identity.size > MAX_SOURCE_BYTES) throw Error('Video exceeds the 512 MiB import limit.');
+  const handle = await fs.open(checked.actual, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stat = await handle.stat({bigint:true});
+    if (!stat.isFile() || !sameIdentity(identity(stat), checked.identity)) throw sourceChanged();
+    return {...checked, handle};
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+async function assertOriginal(original) {
+  const current = await fs.lstat(original.actual, {bigint:true}).catch(() => null);
+  const opened = await original.handle.stat({bigint:true});
+  if (!current?.isFile() || !sameFile(opened, current) || !sameIdentity(identity(opened), original.identity)) throw sourceChanged();
+}
+async function fingerprintOriginal(file, isCancelled) {
+  const original = await openOriginal(file);
+  try {
+    const hash = createHash('sha256');
+    let size = 0;
+    for await (const chunk of original.handle.createReadStream({autoClose:false, highWaterMark:MAX_CHUNK})) {
+      if (isCancelled()) throw Error('Video selection cancelled.');
+      size += chunk.byteLength;
+      if (size > original.identity.size) throw sourceChanged();
+      hash.update(chunk);
+    }
+    if (isCancelled()) throw Error('Video selection cancelled.');
+    await assertOriginal(original);
+    if (size !== original.identity.size) throw sourceChanged();
+    return {file:original.actual, identity:original.identity, hash:hash.digest('hex')};
+  } finally { await original.handle.close(); }
+}
+async function originalStatus(file, expected) {
+  try {
+    const current = await checkedOriginal(file);
+    return current.actual === file && sameIdentity(current.identity, expected) ? 'ready' : 'changed';
+  } catch (error) {
+    return error.code === 'ENOENT' || error.code === 'ENOTDIR' ? 'missing' : 'changed';
+  }
+}
 async function createFileIO({tempRoot = os.tmpdir(), retainFinalized = true} = {}) {
   allowed(tempRoot);
   tempRoot = await fs.realpath(tempRoot);
@@ -22,32 +86,25 @@ async function createFileIO({tempRoot = os.tmpdir(), retainFinalized = true} = {
   const root = await fs.mkdtemp(path.join(tempRoot, 'clearwater-desktop-'));
   const handles = new Map();
   const get = token => { const entry = handles.get(token); if (!entry) throw Error('File handle is closed.'); return entry; };
-  const describe = (token, entry) => ({token, size:entry.size, ...(entry.source ? {name:entry.name, lastModified:entry.stat.mtimeMs} : {})});
+  const describe = (token, entry) => ({token, size:entry.size, ...(entry.source ? {name:entry.name, lastModified:Number(entry.identity.modified) / 1e6} : {})});
   async function discard(entry) {
     await entry.handle?.close();
     entry.handle = undefined;
     await fs.unlink(entry.file).catch(error => { if (error.code !== 'ENOENT') throw error; });
   }
   const api = {
-    async openSource(file) {
+    async openSource(file, expected, name = path.basename(file)) {
       if ([...handles.values()].filter(entry => entry.source).length >= MAX_SOURCES) throw Error('Too many video sources are open.');
-      allowed(file); const actual = await fs.realpath(file); allowed(actual);
-      const named = await fs.lstat(actual);
-      if (!named.isFile()) throw Error('Choose a regular file.');
-      const handle = await fs.open(actual, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-      try { const stat = await handle.stat(); if (!stat.isFile() || !sameFile(stat, named) || !integer(stat.size)) throw Error('Choose a regular file.');
-        const token = randomUUID(), entry = {handle, size:stat.size, source:true, name:path.basename(file), actual, stat};
-        handles.set(token, entry); return describe(token, entry);
-      } catch(error) { await handle.close(); throw error; }
+      const original = await openOriginal(file, expected);
+      const token = randomUUID();
+      const entry = {...original, source:true, size:original.identity.size, name};
+      handles.set(token, entry);
+      return describe(token, entry);
     },
     async read({token, offset, length}) {
       const entry = get(token);
       if (!integer(offset) || !integer(length) || length > MAX_CHUNK || offset + length > entry.size) throw Error('Invalid read range.');
-      if (entry.source) {
-        const stat = await entry.handle.stat();
-        const named = await fs.lstat(entry.actual).catch(() => null);
-        if (!named?.isFile() || !sameFile(stat, named) || stat.size !== entry.size || stat.mtimeMs !== entry.stat.mtimeMs || stat.ctimeMs !== entry.stat.ctimeMs) throw Error('Source changed; reopen it.');
-      }
+      if (entry.source) await assertOriginal(entry);
       const data = Buffer.alloc(length); let done = 0;
       const handle = entry.handle ?? await fs.open(entry.file, 'r');
       try {
@@ -134,4 +191,4 @@ async function createFileIO({tempRoot = os.tmpdir(), retainFinalized = true} = {
   };
   return api;
 }
-module.exports = {createFileIO, MAX_CHUNK, MAX_OUTPUT};
+module.exports = {createFileIO, fingerprintOriginal, originalStatus, allowed, MAX_CHUNK, MAX_OUTPUT, MAX_SOURCE_BYTES};

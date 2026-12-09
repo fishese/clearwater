@@ -46,7 +46,7 @@ test('only trusted frames can use tokens, and Save As uses the native selection'
   await assert.rejects(bridge.invoke('pickSource', undefined, {sender:{}, senderFrame:bridge.frame}), /Unauthorized/);
   bridge.frame.url = 'clearwater://app/another-page';
   await assert.rejects(bridge.invoke('pickSource'), /Unauthorized/);
-  bridge.frame.url = 'clearwater://app/';
+  bridge.frame.url = 'clearwater://app/#about';
   assert.equal(await bridge.invoke('pickSource'), null);
   selectedSource = path.join(bridge.tempRoot, 'bad.webm');
   await assert.rejects(bridge.invoke('pickSource'), /MP4 or MOV/);
@@ -69,6 +69,33 @@ test('only trusted frames can use tokens, and Save As uses the native selection'
   assert.deepEqual(await bridge.invoke('saveOutput', saveArgs), {status:'saved', name:'edited.mp4'});
   assert.equal(await fs.readFile(selectedSource, 'utf8'), 'original');
   assert.equal(await fs.readFile(selectedDestination, 'utf8'), 'restored');
+});
+
+test('video library bridge accepts dialog-selected files only and is scoped to the editor', async t => {
+  let selectedSource;
+  const bridge = await openBridge(t, {
+    async showOpenDialog() {
+      return selectedSource ? {canceled:false, filePaths:[selectedSource]} : {canceled:true};
+    },
+  });
+  selectedSource = path.join(bridge.tempRoot, 'original.mp4');
+  await fs.writeFile(selectedSource, 'original');
+  const entry = await bridge.invoke('pickVideo', {file:'not-used.mp4'});
+  assert.equal(entry.name, 'original.mp4');
+  assert.equal((await bridge.invoke('listVideos'))[0].id, entry.id);
+  bridge.frame.url = 'clearwater://app/desktop-feasibility.html';
+  await assert.rejects(bridge.invoke('listVideos'), /Unknown/);
+  await assert.rejects(bridge.invoke('openVideo', entry), /Unknown/);
+  bridge.frame.url = 'clearwater://app/';
+  const opened = await bridge.invoke('openVideo', entry);
+  assert.equal(opened.status, 'ready');
+  await bridge.invoke('closeSource', opened.source);
+  selectedSource = undefined;
+  assert.equal(await bridge.invoke('relinkVideo', entry), null);
+  assert.equal((await bridge.invoke('listVideos'))[0].id, entry.id);
+  await bridge.invoke('clearVideos');
+  assert.deepEqual(await bridge.invoke('listVideos'), []);
+  assert.equal(await fs.readFile(path.join(bridge.tempRoot, 'original.mp4'), 'utf8'), 'original');
 });
 
 test('output cleanup proceeds when every ordinary IPC slot is occupied', async t => {

@@ -9,11 +9,11 @@ import {hasHdrTransfer,hasDolbyVisionMetadata,isDolbyVisionCodec} from './core/v
 import {pickNeutralFromPixels} from './core/white-balance';
 import type {Recipe,CustomModel} from './core/types';
 import type {ModelName} from './models';
-import {createDesktopVideoIO,type DesktopVideoOutput,type DesktopVideoSource} from './desktop-video-io';
+import {createDesktopVideoIO,DesktopSourceChangedError,type DesktopVideoOutput,type DesktopVideoSource} from './desktop-video-io';
 
 const ctx=self as unknown as DedicatedWorkerGlobalScope;
 let input:Input|undefined,track:InputVideoTrack|undefined,sink:CanvasSink|undefined;
-let validateDesktopSource:(()=>Promise<void>)|undefined;
+let validateDesktopSource:(()=>Promise<void>)|undefined,desktopSourceChanged:(()=>boolean)|undefined;
 let generation=0,lastRequest=0,pixels:ImageData|undefined,frameTime=-1,start=0,info:VideoInfo|undefined,conversion:Conversion|undefined;
 const send=(data:unknown,transfer:Transferable[]=[])=>ctx.postMessage(data,transfer);
 const desktopIO=createDesktopVideoIO(send);
@@ -58,12 +58,13 @@ ctx.onmessage=async({data})=>{
  try {
   if(type==='custom-model'){customTask=aiQueue.catch(()=>{}).then(async()=>{const {loadCustomModel}=await import('./models');customModel=await loadCustomModel(data);return customModel;});aiQueue=customTask;const config=await customTask;if(!data.silent)send({type:'custom-ready',gen,config});return;}
   if(type==='cancel'){generation=gen;await conversion?.cancel();return;}
-  if(type==='unload'){generation=gen;lastRequest++;nodes.clear();pendingNodes.clear();const previous=input,pending=conversion;input=undefined;validateDesktopSource=undefined;track=undefined;sink=undefined;pixels=undefined;info=undefined;frameTime=-1;start=0;if(pending)await bounded(pending.cancel(),10000,'Video export cancellation timed out.').catch(()=>{});previous?.dispose();return;}
+  if(type==='unload'){generation=gen;lastRequest++;nodes.clear();pendingNodes.clear();const previous=input,pending=conversion;input=undefined;validateDesktopSource=undefined;desktopSourceChanged=undefined;track=undefined;sink=undefined;pixels=undefined;info=undefined;frameTime=-1;start=0;if(pending)await bounded(pending.cancel(),10000,'Video export cancellation timed out.').catch(()=>{});previous?.dispose();return;}
   if(type==='load'){
-   generation=gen;lastRequest++;nodes.clear();pendingNodes.clear();const deadline=Date.now()+45000;const previous=input,pending=conversion;input=undefined;validateDesktopSource=undefined;track=undefined;pixels=undefined;info=undefined;sink=undefined;frameTime=-1;start=0;if(pending)await bounded(pending.cancel(),10000,'Video export cancellation timed out.').catch(()=>{});previous?.dispose();if(gen!==generation)return;
+   generation=gen;lastRequest++;nodes.clear();pendingNodes.clear();const deadline=Date.now()+45000;const previous=input,pending=conversion;input=undefined;validateDesktopSource=undefined;desktopSourceChanged=undefined;track=undefined;pixels=undefined;info=undefined;sink=undefined;frameTime=-1;start=0;if(pending)await bounded(pending.cancel(),10000,'Video export cancellation timed out.').catch(()=>{});previous?.dispose();if(gen!==generation)return;
    const desktopSource:DesktopVideoSource|undefined=data.desktopSource;
    assertVideoBytes((desktopSource??data.blob).size,platform);
    const local=desktopSource?desktopIO.source(desktopSource,()=>checkLoad(gen)):undefined;
+   desktopSourceChanged=local?.wasChanged;
    const metadataSource=local?.metadata??data.blob;
    const opened=new Input({source:local?.input??new BlobSource(data.blob),formats:[MP4,QTFF]});opening=opened;
    const video=await readLoad(opened.getPrimaryVideoTrack(),deadline);checkLoad(gen);if(!video)throw new PlatformLimitError('unreadable',platform);
@@ -174,7 +175,7 @@ ctx.onmessage=async({data})=>{
    catch(error){await current.cancel().catch(cancelError=>{console.error(cancelError);});throw error;}
    finally{clearInterval(watchdog);if(conversion===current)conversion=undefined;canvas.width=canvas.height=1;}
   }
- }catch(error){if(type==='custom-model'&&data.silent)return;opening?.dispose();if(error instanceof VideoTransientError){console.error(error);if(gen===generation)send({type:'error',gen,request,operation:type,message:error.message,retryable:true});return;}const classified=classifyMediaFailure(error,platform,type==='export'?'export':'load');const limit=classified instanceof PlatformLimitError?classified:undefined;const message=classified instanceof Error?classified.message:'This video could not be processed.';if(gen===generation)send({type:'error',gen,request,operation:type,message,retryable:false,...(limit?{code:limit.code,actual:limit.actual,limit:limit.limit,platform:limit.platform}:{})});}
+ }catch(error){if(type==='custom-model'&&data.silent)return;opening?.dispose();if(error instanceof DesktopSourceChangedError||desktopSourceChanged?.()){if(gen===generation)send({type:'error',gen,request,operation:type,message:'Source changed; reopen it.',code:'desktop-source-changed',retryable:false});return;}if(error instanceof VideoTransientError){console.error(error);if(gen===generation)send({type:'error',gen,request,operation:type,message:error.message,retryable:true});return;}const classified=classifyMediaFailure(error,platform,type==='export'?'export':'load');const limit=classified instanceof PlatformLimitError?classified:undefined;const message=classified instanceof Error?classified.message:'This video could not be processed.';if(gen===generation)send({type:'error',gen,request,operation:type,message,retryable:false,...(limit?{code:limit.code,actual:limit.actual,limit:limit.limit,platform:limit.platform}:{})});}
  finally{
   if(desktopOutput&&!desktopCompleted)await desktopIO.cancel(desktopOutput).catch(error=>console.error(error));
   releaseDesktopExport?.();

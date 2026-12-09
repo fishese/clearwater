@@ -1,8 +1,10 @@
 const {createFileIO, MAX_CHUNK} = require('./io.cjs');
-const {APP_ORIGIN} = require('./shell.cjs');
+const {isAppUrl} = require('./shell.cjs');
+const {createVideoLibrary, VIDEO_EXTENSION} = require('./video-library.cjs');
 
 const CHANNEL = 'clearwater:files';
 const FILE_ACTIONS = new Set(['read', 'createOutput', 'write', 'finalize', 'cancel', 'closeSource']);
+const LIBRARY_ACTIONS = new Set(['listVideos', 'pickVideo', 'openVideo', 'relinkVideo', 'saveVideoEdits', 'forgetVideo', 'clearVideos']);
 const MAX_PENDING = 4;
 
 function suggestedName(name) {
@@ -17,6 +19,7 @@ function suggestedName(name) {
 function fileError(error) {
   // Node filesystem errors can contain absolute paths. Send only safe messages to the renderer.
   switch (error.code) {
+    case 'CLEARWATER_SOURCE_CHANGED': return Error(error.message);
     case 'EEXIST': return Error('A file already exists at that destination. Choose a new name.');
     case 'ENOSPC': return Error('There is not enough disk space to complete the video operation.');
     case 'EPERM':
@@ -31,7 +34,7 @@ function fileError(error) {
   }
 }
 
-async function installFileIO({ipcMain, dialog, window, tempRoot}) {
+async function installFileIO({ipcMain, dialog, window, tempRoot, profileRoot = tempRoot}) {
   const harness = await createFileIO({tempRoot});
   const editor = await createFileIO({tempRoot, retainFinalized:false}).catch(async error => {
     await harness.close();
@@ -42,23 +45,55 @@ async function installFileIO({ipcMain, dialog, window, tempRoot}) {
   let tail = Promise.resolve();
   let closing;
   const cleanups = new Map();
+  const library = await createVideoLibrary({profileRoot, files:editor, isCancelled:() => !!closing}).catch(async error => {
+    await Promise.all([harness.close(), editor.close()]);
+    throw error;
+  });
 
   function requestScope(event) {
     if (closing || event.sender !== contents || !event.senderFrame || event.senderFrame !== contents.mainFrame) return null;
-    if (event.senderFrame.url === APP_ORIGIN + '/') return editor;
-    if (event.senderFrame.url === APP_ORIGIN + '/desktop-feasibility.html') return harness;
+    if (!isAppUrl(event.senderFrame.url)) return null;
+    const url = new URL(event.senderFrame.url);
+    if (url.pathname === '/') return editor;
+    if (url.pathname === '/desktop-feasibility.html') return harness;
     return null;
   }
 
+  async function selectVideo(title) {
+    const selection = await dialog.showOpenDialog(window, {
+      title,
+      properties:['openFile'],
+      filters:[{name:'MP4 and MOV video', extensions:['mp4', 'mov']}],
+    });
+    if (selection.canceled || closing) return null;
+    if (selection.filePaths.length !== 1 || !VIDEO_EXTENSION.test(selection.filePaths[0])) throw Error('Choose one MP4 or MOV video.');
+    return selection.filePaths[0];
+  }
+
+  async function dispatchLibrary(action, args) {
+    const id = args?.id;
+    switch (action) {
+      case 'listVideos': return library.list();
+      case 'pickVideo': {
+        const file = await selectVideo('Open video');
+        return file ? library.add(file) : null;
+      }
+      case 'openVideo': return library.open(id);
+      case 'relinkVideo': {
+        const file = await selectVideo('Locate original video');
+        return file ? library.relink(id, file) : null;
+      }
+      case 'saveVideoEdits': return library.update(id, args.recipeJson, args.thumbnail);
+      case 'forgetVideo': return library.forget(id);
+      case 'clearVideos': return library.clear();
+    }
+  }
+
   async function dispatch(files, action, args) {
+    if (files === editor && LIBRARY_ACTIONS.has(action)) return dispatchLibrary(action, args);
     if (action === 'pickSource') {
-      const selection = await dialog.showOpenDialog(window, {
-        properties:['openFile'],
-        filters:[{name:'MP4 and MOV video', extensions:['mp4', 'mov']}],
-      });
-      if (selection.canceled || closing) return null;
-      if (selection.filePaths.length !== 1 || !/\.(mp4|mov)$/i.test(selection.filePaths[0])) throw Error('Choose one MP4 or MOV video.');
-      return files.openSource(selection.filePaths[0]);
+      const file = await selectVideo('Open video');
+      return file ? files.openSource(file) : null;
     }
     if (action === 'saveOutput' && files === editor) {
       if (!files.isFinalized(args?.token)) throw Error('The video export is unfinished.');
