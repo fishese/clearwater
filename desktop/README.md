@@ -1,6 +1,14 @@
 # Desktop feasibility checkpoint
 
-This is an experiment, not a desktop release. The Electron shell loads the existing built editor in a separate profile. The independent video harness uses shared Balanced analysis and pixel correction, but does not use the production video worker, AI models, editor library, recipes or Save/Share workflow. Its fixed SDR/H.264/AAC settings are not a quality-parity promise. Do not use it for irreplaceable media: finalized results remain in an app-owned temporary directory and there is no Save As or crash recovery.
+## Production video output checkpoint (10 December 2026)
+
+The desktop branch includes main through `c132a8e`. The existing editor's video worker can now write its MP4 output to a managed disk file and offer a native Save As; its recipe, processing, audio, metadata and size limits remain shared with web/mobile. The save stages on the destination volume and publishes exclusively: it will not replace an existing file, and requires hard-link support. A cancelled or failed Save As discards the managed output, so a retry currently re-encodes. The existing Share action, when available, still uses the browser Blob route.
+
+Windows synthetic tests: 310 shared tests, 8 desktop tests (run outside the restricted sandbox for Windows hard links), production build and default-model photo export pass. A two-second 320×240 Balanced/Source production-worker disk export saved in 926 ms, with nine sampled aggregate Electron working-set observations peaking at 921,184 KiB; this is not a true process-tree peak. The output's 24 decoded RGB frames, decoded audio and timestamps match the prior disk harness. A held real write followed by cancellation and immediate retry on the same worker removed the partial and produced an independently decoded result while preserving the original hash. Run `node desktop/production-cancel-retry.mjs` for that synthetic test; smoke and parity scripts use new uniquely named profiles/evidence.
+
+This remains a feasibility build: editor video import still uses the browser File/IndexedDB path and the current 512 MiB guard. The optional ranged source adapter is not connected to the editor's library; it does not constitute file-backed import, durable recipes/relink, or larger-input support. Output size limits are unchanged. macOS, longer/larger inputs, real process-tree peak, finalization race, custom models and broad codec/recipe quality remain unverified. Keep the separate photo decoder/encoder gate. Do not ship this as a finished desktop release.
+
+This is an experiment, not a desktop release. The Electron shell loads the existing built editor in a separate profile. The independent video harness uses shared Balanced analysis and pixel correction, but does not use the production video worker, AI models, editor library, recipes or Save/Share workflow. Its fixed SDR/H.264/AAC settings are not a quality-parity promise. The separate harness retains finalized results in a temporary directory and has no Save As or crash recovery; the production editor's new Save As is described above.
 
 From the repository root, install the existing editor dependencies and run `npm run build` in `editor`, then `npm ci` in `desktop`. Run `npm test` in `desktop`. For the synthetic video experiment, install Python `imageio-ffmpeg` separately, then run:
 
@@ -26,6 +34,6 @@ For a separate two-second synthetic input, the production video worker in the ed
 ## Open gates
 
 - Extend editor photo/model coverage to custom models, all bundled engines, larger fixtures and macOS; benchmark preview/export latency. The default-model synthetic Windows path passes. `CLEARWATER_SMOKE_ENGINE=balanced` is an optional diagnostic worker-recipe override; leave it unset to test the unchanged default.
-- Integrate real production video worker, user recipe/model semantics, file-backed source references and completed-result save without an output Blob or IndexedDB original copy. Test source changes, failure, disk full, relinking, collision, cleanup and finalization races.
+- Integrate durable file-backed source references and relinking without an IndexedDB original copy. Test source changes, failure, disk full, relinking, collision, cleanup and finalization races. The production worker output and native Save As are integrated for the ordinary video export path; Share remains Blob-based.
 - Extend production-path quality comparisons and measure native process-tree peak, long-run A/V drift and 5/15/60-minute scaling on Windows and a real Mac. No size limits have been raised.
 - Keep larger photos behind a separate bounded decoder/encoder gate. No macOS, larger-file, long-video, or physical-device acceptance is claimed.

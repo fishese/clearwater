@@ -135,6 +135,8 @@ function RadioGroup<T extends string>({label,name,value,options,onChange}:{label
   return <fieldset className="radio-group"><legend>{label}</legend><div>{options.map(([key,text])=><label key={key}><input type="radio" name={name} value={key} checked={value===key} onChange={()=>onChange(key)}/><span>{text}</span></label>)}</div></fieldset>;
 }
 function download(blob:Blob,name:string){if(isAndroid()){void chooseFolder().then(async folder=>{const file=await createUniqueFile(folder,name);await writeFile(file.handle,blob);}).catch(error=>{if(error?.code!=='CANCELLED')window.alert(t("Could not save this file. Please choose a writable folder."));});return;}if(getPlatformCapabilities().platform==='ios'){if(!getPlatformCapabilities().nativeMediaSave){window.alert(t('Photo export is unavailable in this iOS build.'));return;}void shareIOSFile(blob,name).then(result=>{if(result.completed)window.alert(t('Saved {0}.',[name]));}).catch(error=>window.alert(message(presentMediaError(error))||t('Photo export is unavailable in this iOS build.')));return;}const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+type DesktopFiles={invoke:(action:string,args?:unknown)=>Promise<any>};
+function desktopFiles():DesktopFiles|undefined{return (window as Window & {desktopFiles?:DesktopFiles}).desktopFiles;}
 
 export default function App() {
   useLanguage();
@@ -186,6 +188,9 @@ export default function App() {
   const [outputFolder,setOutputFolder]=useState<LocalDirectoryHandle|null>(null),[saving,setSaving]=useState(false);
   const [saveDialog,setSaveDialog]=useState(false),[saveName,setSaveName]=useState('');
   const exportTarget=useRef<{name:string;kind:'photo'|'video';folder?:LocalDirectoryHandle;cameraId?:string;cameraUri?:string;share?:boolean}|null>(null),librarySwitchLock=useRef(false);
+  const desktopOutput=useRef<string|null>(null);
+  const desktopOutputTokens=useRef(new Set<string>());
+  function discardDesktopOutput(token=desktopOutput.current){if(!token)return;if(desktopOutput.current===token)desktopOutput.current=null;void desktopFiles()?.invoke('cancel',{token}).catch(()=>{}).finally(()=>desktopOutputTokens.current.delete(token));}
   const [shareReady,setShareReady]=useState<{blob:Blob;name:string}|null>(null);
   const [iosWebSave,setIosWebSave]=useState<{blob:Blob;name:string}|null>(null);
   const iosWebShareLock=useRef(false);
@@ -222,7 +227,7 @@ export default function App() {
   const exportingRef=useRef(exporting);exportingRef.current=exporting;
   const photo=photos.find(p=>p.id===active),recipe=photo?.recipe;
   const photosById=useMemo(()=>new Map(photos.map(p=>[p.id,p])),[photos]);
-  const video=!!photo&&isVideo(photo.file),exportFormat=video?'mp4':format;
+  const video=!!photo&&isVideo(photo.file),desktopVideo=video&&!!desktopFiles(),exportFormat=video?'mp4':format;
   const pauseVideoPreview=useCallback(()=>{
     previewPlayback.current.playing=false;
     setPreviewPlaying(false);
@@ -407,6 +412,17 @@ export default function App() {
     }catch(error){if(target.cameraUri)notify(t("Could not update the gallery image. Your original and edits are kept."));else if(isAndroid())notify(t("Could not save to this folder. Choose another output folder and try again."));else if(capabilities.platform==='ios')notify(error instanceof Error?error.message:t('Photo export is unavailable in this iOS build.'));else if(isIOSWebBrowser(capabilities.platform,navigator.userAgent,navigator.platform,navigator.maxTouchPoints))notify(t('Could not share the restored file. Try Share now again.'));else{download(blob,target.name);notify(t("Could not save to the chosen destination. Downloaded the restored file instead."));}}
     finally{exportTarget.current=null;setSaving(false);setExporting(false);setProgress(100);}
   }
+  async function finishDesktopExport(token:string,metadataWarning?:string){
+    const target=exportTarget.current,bridge=desktopFiles();
+    if(!target||!bridge||desktopOutput.current!==token){if(bridge)void bridge.invoke('cancel',{token}).catch(()=>{});return;}
+    setSaving(true);
+    try{
+      const result=await bridge.invoke('saveOutput',{token,suggestedName:target.name});
+      if(result.status==='saved')notify(t('Saved {0}.',[result.name])+(metadataWarning?` ${message(metadataWarning)}`:''));
+      else notify(t('Export cancelled.'));
+    }catch(error){notify(error instanceof Error?error.message:t('Could not save this file. Please choose a writable folder.'));}
+    finally{discardDesktopOutput(token);if(desktopOutput.current===null){exportTarget.current=null;setSaving(false);setExporting(false);setProgress(100);}}
+  }
   async function updateApp(){
     if(updating||exporting||saving)return;setUpdating(true);
     try{
@@ -519,8 +535,14 @@ export default function App() {
     let w=new Worker(new URL('./processor.worker.ts',import.meta.url),{type:'module'});const v=new Worker(new URL('./video.worker.ts',import.meta.url),{type:'module'});worker.current=w;photoProcessor.current=w;videoProcessor.current=v;
     if(pendingCustomCommand.current)w.postMessage({...pendingCustomCommand.current,gen:generation.current});
     let disposed=false;
-    const receive=({data}:MessageEvent)=>{
+    const receive=(event:MessageEvent)=>{const {data}=event;
       if(disposed){data.bitmap?.close();data.original?.close();return;}
+      if(data.type==='desktop-io'){
+        const bridge=desktopFiles();
+        if(!bridge||event.currentTarget!==v||!['read','write','finalize','cancel'].includes(data.action)||!desktopOutputTokens.current.has(data.args?.token)){v.postMessage({type:'desktop-io-result',id:data.id,error:'Desktop file access unavailable.'});return;}
+        void bridge.invoke(data.action,data.args).then(value=>{if(!disposed)v.postMessage({type:'desktop-io-result',id:data.id,value});},error=>{if(!disposed)v.postMessage({type:'desktop-io-result',id:data.id,error:String(error)});});
+        return;
+      }
       if(data.type==='custom-ready') {
         pendingCustomCommand.current=null;pendingRestoreModelId.current=null;
         failedCustomModelIds.current.delete(customModelKey(data.config));
@@ -611,7 +633,8 @@ export default function App() {
       } else if(data.type==='model-status'&&data.request===latest.current) setModelStatus(data.message);
       else if(data.type==='progress'&&data.request===exportRequest.current) setProgress(data.progress);
       else if(data.type==='exported'&&data.request===exportRequest.current) {
-        void finishExport(data.blob,data.metadataWarning);
+        if(data.desktopOutput)void finishDesktopExport(data.desktopOutput.token,data.metadataWarning);
+        else void finishExport(data.blob,data.metadataWarning);
       } else if(data.type==='error') {
         if(data.operation==='finish'){
           const pending=photoFinishTarget.current;
@@ -631,6 +654,7 @@ export default function App() {
           if(id&&retryable&&workerRecovery.current.attempts<1){workerRecovery.current.attempts++;clearPreviewRenderQueue();pauseVideoPreview();setBusy(current&&isVideo(current.file)?t("Opening video…"):t("Opening photo…"));setReady(false);setRendering(true);setPhotoRetry(false);setProcessorEpoch(epoch=>epoch+1);return;}
         }
         setModelStatus('');
+        if(data.operation==='export')discardDesktopOutput();
         setBusy('');setExporting(false);setRendering(false);
         if(data.operation==='load')setReady(false);
         if(data.operation==='load'||data.operation==='render'||data.operation==='export')setPhotoRetry(true);
@@ -638,7 +662,7 @@ export default function App() {
       }
     };
     w.onmessage=receive;v.onmessage=receive;
-    const fail=()=>{clearPreviewRenderQueue();pauseVideoPreview();setBusy('');setExporting(false);setReady(false);setPhotoRetry(true);notify(t("The processing worker stopped. Reopen the file, or refresh and try a smaller file."));};
+    const fail=()=>{discardDesktopOutput();exportTarget.current=null;clearPreviewRenderQueue();pauseVideoPreview();setBusy('');setExporting(false);setReady(false);setPhotoRetry(true);notify(t("The processing worker stopped. Reopen the file, or refresh and try a smaller file."));};
     const recover=(failed:Worker)=>{
       if(failed!==photoProcessor.current&&failed!==videoProcessor.current)return;
       if(document.visibilityState==='hidden'){deferredWorkerFailure.current=true;return;}
@@ -648,13 +672,13 @@ export default function App() {
       fail();
     };
     w.onerror=()=>recover(w);v.onerror=()=>recover(v);w.onmessageerror=()=>recover(w);v.onmessageerror=()=>recover(v);
-    return ()=>{disposed=true;clearPreviewRenderQueue();w.terminate();v.terminate();if(worker.current===w||worker.current===v)worker.current=null;if(photoProcessor.current===w)photoProcessor.current=null;if(videoProcessor.current===v)videoProcessor.current=null;pendingBitmap.current?.close();};
+    return ()=>{disposed=true;discardDesktopOutput();clearPreviewRenderQueue();w.terminate();v.terminate();if(worker.current===w||worker.current===v)worker.current=null;if(photoProcessor.current===w)photoProcessor.current=null;if(videoProcessor.current===v)videoProcessor.current=null;pendingBitmap.current?.close();};
   },[processorEpoch,suspendWorkers]);
   useEffect(()=>{
     const recoverOnForeground=()=>{
       if(document.visibilityState!=='visible'||!deferredWorkerFailure.current||cameraOpen||saving||hdrConverting)return;
       deferredWorkerFailure.current=false;const id=activeRef.current;if(!id)return;
-      if(exporting){exportTarget.current=null;setExporting(false);notify(t("Export cancelled."));}
+      if(exporting){discardDesktopOutput();exportTarget.current=null;setExporting(false);notify(t("Export cancelled."));}
       if(customLoading){pendingModelBlob.current=null;pendingModelRestore.current=false;pendingCustomCommand.current=null;applyCustomModel.current=false;setCustomLoading(false);setCustomError(t("The processing worker stopped. Reopen the file, or refresh and try a smaller file."));}
       if(workerRecovery.current.photoId!==id)workerRecovery.current={photoId:id,attempts:0};
       if(workerRecovery.current.attempts<1){workerRecovery.current.attempts++;clearPreviewRenderQueue();pauseVideoPreview();const current=photoRef.current.find(item=>item.id===id);setBusy(current&&isVideo(current.file)?t("Opening video…"):t("Opening photo…"));setReady(false);setRendering(true);setPhotoRetry(false);setProcessorEpoch(epoch=>epoch+1);}
@@ -889,12 +913,20 @@ export default function App() {
     if(video&&!capabilities.videoExport){notify(t('Video editing and export are unavailable on this device.'));return;}
     if(capabilities.platform==='ios'&&!capabilities.nativeMediaSave){notify(t('Photo export is unavailable in this iOS build.'));return;}
     if(video&&videoPlan&&!videoPlan.supported){notify(message(videoPlan.reason??''));return;}
-    if(saveAs&&!saveDialog&&supportsFolder()){setSaveName(restoredName(photo.file.name,exportFormat,!outputFolder));setSaveDialog(true);return;}
+    if(saveAs&&!saveDialog&&supportsFolder()&&!(video&&desktopFiles())){setSaveName(restoredName(photo.file.name,exportFormat,!outputFolder));setSaveDialog(true);return;}
     pauseVideoPreview();
     setShareReady(null);setIosWebSave(null);
     const exportGeneration=generation.current;
     setExporting(true);setProgress(0);
     try {
+      const bridge=desktopFiles();
+      if(video&&bridge&&!shareOnly&&!saveGallery){
+        const output=await bridge.invoke('createOutput');
+        if(exportGeneration!==generation.current){void bridge.invoke('cancel',{token:output.token}).catch(()=>{});return;}
+        desktopOutput.current=output.token;desktopOutputTokens.current.add(output.token);
+        exportTarget.current={name:restoredName(photo.file.name,'mp4',true),kind:'video'};
+        exportRequest.current=++request.current;worker.current?.postMessage({type:'export',gen:exportGeneration,request:exportRequest.current,recipe,format:'mp4',keepAudio,keepMetadata,exportMode,jpegQuality,platform:currentMediaPlatform(),desktopOutput:output});return;
+      }
       if(saveGallery&&isAndroid()&&photo.cameraCapture?.uri){
         exportTarget.current={name:photo.cameraCapture.name??photo.file.name,kind:video?'video':'photo',cameraId:photo.id,cameraUri:photo.cameraCapture.uri};
         exportRequest.current=++request.current;worker.current?.postMessage({type:'export',gen:generation.current,request:exportRequest.current,recipe,format:video?'mp4':'jpg',keepAudio,keepMetadata,exportMode,jpegQuality,platform:currentMediaPlatform()});return;
@@ -908,7 +940,7 @@ export default function App() {
       const name=saveAs&&saveDialog?restoredName(saveName,exportFormat,false):restoredName(photo.file.name,exportFormat,!folder);
       setSaveDialog(false);exportTarget.current={name,kind:video?'video':'photo',folder,share:shareOnly};
       exportRequest.current=++request.current;worker.current?.postMessage({type:'export',gen:generation.current,request:exportRequest.current,recipe,format:exportFormat,keepAudio,keepMetadata,exportMode,jpegQuality,platform:currentMediaPlatform()});
-    }catch(error){if(exportGeneration!==generation.current)return;setExporting(false);if(!(error instanceof DOMException&&error.name==='AbortError'))notify(error instanceof Error?error.message:t("Could not open the save folder."));}
+    }catch(error){if(exportGeneration!==generation.current)return;discardDesktopOutput();setExporting(false);if(!(error instanceof DOMException&&error.name==='AbortError'))notify(error instanceof Error?error.message:t("Could not open the save folder."));}
   }
   async function exportCameraOriginal(){
     if(photo?.nativeCapture){if(saving||exporting)return;setSaving(true);try{const result=await shareIOSCapture(photo.id,'source');if(result.completed)notify(t('Saved {0}.',[photo.file.name]));}catch{notify(t('Could not export the camera original.'));}finally{setSaving(false);}return;}
@@ -935,7 +967,7 @@ export default function App() {
       try{const shared=await shareIOSFile(blob,name);if(shared.completed)notify(t('Saved {0}.',[name]));}catch(error){notify(presentMediaError(error)||t('Photo export is unavailable in this iOS build.'));}
     }else download(blob,name);
   }
-  function cancelExport(){if(saving)return;pauseVideoPreview();clearPreviewRenderQueue();generation.current++;exportTarget.current=null;worker.current?.postMessage({type:'cancel',gen:generation.current});setExporting(false);notify(t("Export cancelled."));}
+  function cancelExport(){if(saving)return;pauseVideoPreview();clearPreviewRenderQueue();generation.current++;exportTarget.current=null;worker.current?.postMessage({type:'cancel',gen:generation.current});discardDesktopOutput();setExporting(false);notify(t("Export cancelled."));}
   function pickNeutralAt(clientX:number,clientY:number,frame:HTMLDivElement){
     if(!eyedropper||!canEdit||!originalCanvas.current||!recipe)return;
     const c=originalCanvas.current,rect=frame.getBoundingClientRect();
@@ -1249,7 +1281,7 @@ export default function App() {
           </section>
           <section id="control-panel-export" role="tabpanel" aria-labelledby="control-tab-export" className={`mobile-panel export-panel ${controlTab==='export'?'is-active':''}`}>
 
-          <details className="settings-group" open><summary>{t("Export")} <span className="summary-meta">{video?(exportMode==='source'?t("MP4 · Source size"):t("MP4 · up to 1080p")):photoInfo&&(photoInfo.exportWidth!==photoInfo.sourceWidth||photoInfo.exportHeight!==photoInfo.sourceHeight)?t("Reduced resolution"):t("Full resolution")}</span><ChevronDown size={14}/></summary><div className="group-content export-section"><div className="export-options">{video?<div className="video-export-options"><span>MP4 · H.264 · SDR</span><label className="video-quality-choice">{t("Video quality")}<select aria-label={t("Video quality")} value={exportMode} disabled={exporting} onChange={e=>setExportMode(e.target.value as VideoExportMode)}><option value="compatible">{t("Compact · 1080p / 30 fps")}</option><option value="source">{t("Source · Resolution & frame rate")}</option></select></label>{videoPlan&&<small>{t("{0} × {1} · {2} Mbps · about {3} MB",[videoPlan.width,videoPlan.height,(videoPlan.bitrate/1e6).toFixed(1),Math.ceil(videoPlan.estimatedBytes/1e6)])}</small>}{exportMode==='source'&&<small>{t("Source export uses more memory and can take longer.")}</small>}{videoPlan&&!videoPlan.supported&&<small role="alert">{message(videoPlan.reason??'')}</small>}<label><input type="checkbox" aria-label={t("Keep audio")} checked={keepAudio} disabled={!videoInfo?.hasAudio} onChange={e=>setKeepAudio(e.target.checked)}/> {t("Keep audio")}{videoInfo&&!videoInfo.hasAudio?t(" (no audio track)"):''}</label><small>{t("Source keeps frame timing and requests a higher bitrate; device encoding support is required. Compact reduces size. Both export 8-bit SDR.")}</small>{videoInfo&&(videoInfo.duration>=120||(photo?.file.size??0)>=100*1024*1024)&&<small className="video-cost-note">{t("Large/long clip: processing can take several minutes.")} {recipe&&isAIEngine(recipe.engine)&&(recipe.videoCorrection?.mode??'sampled')==='sampled'?t("About {0} AI samples. A 10-second interval or Fixed selected frame reduces analysis.",[Math.ceil(videoInfo.duration/(recipe.videoCorrection?.interval??5))+1]):t("Keep the app open during export.")}</small>}<a href={import.meta.env.BASE_URL+'licenses/README.txt'} target="_blank" rel="noreferrer">{t("Video toolkit licence")}</a></div>:<label>{t("File format")}<select aria-label={t("File format")} value={format==='png'?'png':jpegQuality===.99?'jpg-max':'jpg'} onChange={e=>{setFormat(e.target.value==='png'?'png':'jpg');setJpegQuality(e.target.value==='jpg-max'?.99:.95);}}><option value="jpg">{t("JPEG · High quality")}</option><option value="jpg-max">{t("JPEG · Maximum quality")}</option><option value="png">{t("PNG · Lossless")}</option></select></label>}<button className="icon-button" title={t("Save edit recipe")} aria-label={t("Save recipe")} disabled={!canSaveRecipe} onClick={()=>void saveRecipeFile()}><FileJson size={17}/></button><button className="icon-button" title={t("Load edit recipe")} aria-label={t("Load recipe")} onClick={()=>recipeInput.current?.click()}><Upload size={16}/></button></div>{video&&<label className="metadata-option"><input type="checkbox" checked={keepMetadata} onChange={e=>setKeepMetadata(e.target.checked)}/> {t("Keep video metadata")}</label>}{!video&&<label className="metadata-option" title={t("Includes location when present in the imported file")}><input type="checkbox" checked={keepMetadata} onChange={e=>setKeepMetadata(e.target.checked)}/> {t("Keep EXIF/GPS metadata")}</label>}<div className="save-destination"><span title={outputFolder?.name}>{outputFolder?t("Output: {0}",[outputFolder.name]):supportsFolder()?t("Choose output folder"):capabilities.platform==='ios'||iosWeb?t("Output: Share or save"):t("Output: Downloads")}</span>{supportsFolder()&&<><button className="text-button" onClick={selectOutputFolder}><FolderOpen size={12}/>{outputFolder?t("Change output folder"):t("Choose output folder")}</button>{outputFolder&&<button className="text-button" onClick={()=>setOutputFolder(null)}>{t("Use default destination")}</button>}</>}<button className="button secondary save-as" disabled={!canExport} onClick={()=>exportPhoto(true)}><Download size={13}/>{supportsFolder()?t("Save as…"):capabilities.platform==='ios'||iosWeb?t("Share or save…"):video?t("Download restored video"):t("Download restored photo")}</button>{supportsFolder()&&!isAndroid()&&!outputFolder&&<button className="text-button" disabled={!canExport} onClick={()=>exportPhoto(false,false,true)}>{t("Download instead")}</button>}<>{(photo?.cameraCapture||photo?.nativeCapture)&&<button className="button secondary" disabled={saving||exporting} onClick={exportCameraOriginal}>{t(photo?.nativeCapture?.descriptor.kind==="video"||photo?.cameraCapture?.enhancedVideo?"Export captured video":"Export original")}</button>}{photo?.nativeCapture?.descriptor.kind==="photo"&&!photo.nativeCapture.descriptor.photosSaved&&!photoFinishApplied&&<button className="button secondary" disabled={saving||exporting} onClick={()=>void saveNativeEnhancedPhoto()}>{t("Save captured copy to Photos")}</button>}</><small>{photo?restoredName(photo.file.name,exportFormat,!outputFolder):'original-filename-restore.jpg'}</small>{!supportsFolder()&&<small>{capabilities.platform==='ios'||iosWeb?t("Choose a destination from the iOS share sheet."):t("Your browser chooses the download location and handles existing filenames.")}</small>}</div></div></details>
+          <details className="settings-group" open><summary>{t("Export")} <span className="summary-meta">{video?(exportMode==='source'?t("MP4 · Source size"):t("MP4 · up to 1080p")):photoInfo&&(photoInfo.exportWidth!==photoInfo.sourceWidth||photoInfo.exportHeight!==photoInfo.sourceHeight)?t("Reduced resolution"):t("Full resolution")}</span><ChevronDown size={14}/></summary><div className="group-content export-section"><div className="export-options">{video?<div className="video-export-options"><span>MP4 · H.264 · SDR</span><label className="video-quality-choice">{t("Video quality")}<select aria-label={t("Video quality")} value={exportMode} disabled={exporting} onChange={e=>setExportMode(e.target.value as VideoExportMode)}><option value="compatible">{t("Compact · 1080p / 30 fps")}</option><option value="source">{t("Source · Resolution & frame rate")}</option></select></label>{videoPlan&&<small>{t("{0} × {1} · {2} Mbps · about {3} MB",[videoPlan.width,videoPlan.height,(videoPlan.bitrate/1e6).toFixed(1),Math.ceil(videoPlan.estimatedBytes/1e6)])}</small>}{exportMode==='source'&&<small>{t("Source export uses more memory and can take longer.")}</small>}{videoPlan&&!videoPlan.supported&&<small role="alert">{message(videoPlan.reason??'')}</small>}<label><input type="checkbox" aria-label={t("Keep audio")} checked={keepAudio} disabled={!videoInfo?.hasAudio} onChange={e=>setKeepAudio(e.target.checked)}/> {t("Keep audio")}{videoInfo&&!videoInfo.hasAudio?t(" (no audio track)"):''}</label><small>{t("Source keeps frame timing and requests a higher bitrate; device encoding support is required. Compact reduces size. Both export 8-bit SDR.")}</small>{videoInfo&&(videoInfo.duration>=120||(photo?.file.size??0)>=100*1024*1024)&&<small className="video-cost-note">{t("Large/long clip: processing can take several minutes.")} {recipe&&isAIEngine(recipe.engine)&&(recipe.videoCorrection?.mode??'sampled')==='sampled'?t("About {0} AI samples. A 10-second interval or Fixed selected frame reduces analysis.",[Math.ceil(videoInfo.duration/(recipe.videoCorrection?.interval??5))+1]):t("Keep the app open during export.")}</small>}<a href={import.meta.env.BASE_URL+'licenses/README.txt'} target="_blank" rel="noreferrer">{t("Video toolkit licence")}</a></div>:<label>{t("File format")}<select aria-label={t("File format")} value={format==='png'?'png':jpegQuality===.99?'jpg-max':'jpg'} onChange={e=>{setFormat(e.target.value==='png'?'png':'jpg');setJpegQuality(e.target.value==='jpg-max'?.99:.95);}}><option value="jpg">{t("JPEG · High quality")}</option><option value="jpg-max">{t("JPEG · Maximum quality")}</option><option value="png">{t("PNG · Lossless")}</option></select></label>}<button className="icon-button" title={t("Save edit recipe")} aria-label={t("Save recipe")} disabled={!canSaveRecipe} onClick={()=>void saveRecipeFile()}><FileJson size={17}/></button><button className="icon-button" title={t("Load edit recipe")} aria-label={t("Load recipe")} onClick={()=>recipeInput.current?.click()}><Upload size={16}/></button></div>{video&&<label className="metadata-option"><input type="checkbox" checked={keepMetadata} onChange={e=>setKeepMetadata(e.target.checked)}/> {t("Keep video metadata")}</label>}{!video&&<label className="metadata-option" title={t("Includes location when present in the imported file")}><input type="checkbox" checked={keepMetadata} onChange={e=>setKeepMetadata(e.target.checked)}/> {t("Keep EXIF/GPS metadata")}</label>}<div className="save-destination"><span title={outputFolder?.name}>{desktopVideo?t("Save as…"):outputFolder?t("Output: {0}",[outputFolder.name]):(supportsFolder()&&!desktopVideo)?t("Choose output folder"):capabilities.platform==='ios'||iosWeb?t("Output: Share or save"):t("Output: Downloads")}</span>{(supportsFolder()&&!desktopVideo)&&<><button className="text-button" onClick={selectOutputFolder}><FolderOpen size={12}/>{outputFolder?t("Change output folder"):t("Choose output folder")}</button>{outputFolder&&<button className="text-button" onClick={()=>setOutputFolder(null)}>{t("Use default destination")}</button>}</>}<button className="button secondary save-as" disabled={!canExport} onClick={()=>exportPhoto(true)}><Download size={13}/>{desktopVideo?t("Save as…"):(supportsFolder()&&!desktopVideo)?t("Save as…"):capabilities.platform==='ios'||iosWeb?t("Share or save…"):video?t("Download restored video"):t("Download restored photo")}</button>{(supportsFolder()&&!desktopVideo)&&!isAndroid()&&!outputFolder&&<button className="text-button" disabled={!canExport} onClick={()=>exportPhoto(false,false,true)}>{t("Download instead")}</button>}<>{(photo?.cameraCapture||photo?.nativeCapture)&&<button className="button secondary" disabled={saving||exporting} onClick={exportCameraOriginal}>{t(photo?.nativeCapture?.descriptor.kind==="video"||photo?.cameraCapture?.enhancedVideo?"Export captured video":"Export original")}</button>}{photo?.nativeCapture?.descriptor.kind==="photo"&&!photo.nativeCapture.descriptor.photosSaved&&!photoFinishApplied&&<button className="button secondary" disabled={saving||exporting} onClick={()=>void saveNativeEnhancedPhoto()}>{t("Save captured copy to Photos")}</button>}</><small>{photo?restoredName(photo.file.name,exportFormat,!outputFolder):'original-filename-restore.jpg'}</small>{!desktopVideo&&!supportsFolder()&&<small>{capabilities.platform==='ios'||iosWeb?t("Choose a destination from the iOS share sheet."):t("Your browser chooses the download location and handles existing filenames.")}</small>}</div></div></details>
           <details className="settings-group preset-group"><summary>{t("Save edit presets")} <ChevronDown size={14}/></summary><div className="group-content preset-actions"><button className="button secondary" disabled={!canSaveRecipe} onClick={()=>void saveRecipeFile()}><FileJson size={15}/>{t("Save preset")}</button><button className="button secondary" disabled={!photo} onClick={()=>recipeInput.current?.click()}><Upload size={15}/>{t("Load preset")}</button></div></details>
           </section>
         </fieldset>

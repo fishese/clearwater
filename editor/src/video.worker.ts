@@ -9,11 +9,15 @@ import {hasHdrTransfer,hasDolbyVisionMetadata,isDolbyVisionCodec} from './core/v
 import {pickNeutralFromPixels} from './core/white-balance';
 import type {Recipe,CustomModel} from './core/types';
 import type {ModelName} from './models';
+import {createDesktopVideoIO,type DesktopVideoOutput,type DesktopVideoSource} from './desktop-video-io';
 
 const ctx=self as unknown as DedicatedWorkerGlobalScope;
 let input:Input|undefined,track:InputVideoTrack|undefined,sink:CanvasSink|undefined;
+let validateDesktopSource:(()=>Promise<void>)|undefined;
 let generation=0,lastRequest=0,pixels:ImageData|undefined,frameTime=-1,start=0,info:VideoInfo|undefined,conversion:Conversion|undefined;
 const send=(data:unknown,transfer:Transferable[]=[])=>ctx.postMessage(data,transfer);
+const desktopIO=createDesktopVideoIO(send);
+let desktopExportFinished:Promise<void>|undefined;
 let customModel:CustomModel|undefined,customTask:Promise<unknown>=Promise.resolve(),aiQueue:Promise<unknown>=Promise.resolve();
 const nodes=new Map<string,ColourNode>(),pendingNodes=new Map<string,Promise<ColourNode>>();
 const isAI=(recipe:Recipe)=>isAIEngine(recipe.engine);
@@ -46,16 +50,22 @@ async function frame(time:number){if(!sink||!info)throw new Error('Open a video 
 function bitmap(image:ImageData){const canvas=new OffscreenCanvas(image.width,image.height);canvas.getContext('2d')!.putImageData(image,0,0);return canvas.transferToImageBitmap();}
 ctx.onmessage=async({data})=>{
  const {type,gen,request}=data;
+ if(type==='desktop-io-result'){desktopIO.receive(data);return;}
  const platform:MediaPlatform=isMediaPlatform(data.platform)?data.platform:currentMediaPlatform();
  let opening:Input|undefined;
+ const desktopOutput:DesktopVideoOutput|undefined=type==='export'?data.desktopOutput:undefined;
+ let releaseDesktopExport:(()=>void)|undefined,desktopCompleted=false;
  try {
   if(type==='custom-model'){customTask=aiQueue.catch(()=>{}).then(async()=>{const {loadCustomModel}=await import('./models');customModel=await loadCustomModel(data);return customModel;});aiQueue=customTask;const config=await customTask;if(!data.silent)send({type:'custom-ready',gen,config});return;}
   if(type==='cancel'){generation=gen;await conversion?.cancel();return;}
-  if(type==='unload'){generation=gen;lastRequest++;nodes.clear();pendingNodes.clear();const previous=input,pending=conversion;input=undefined;track=undefined;sink=undefined;pixels=undefined;info=undefined;frameTime=-1;start=0;if(pending)await bounded(pending.cancel(),10000,'Video export cancellation timed out.').catch(()=>{});previous?.dispose();return;}
+  if(type==='unload'){generation=gen;lastRequest++;nodes.clear();pendingNodes.clear();const previous=input,pending=conversion;input=undefined;validateDesktopSource=undefined;track=undefined;sink=undefined;pixels=undefined;info=undefined;frameTime=-1;start=0;if(pending)await bounded(pending.cancel(),10000,'Video export cancellation timed out.').catch(()=>{});previous?.dispose();return;}
   if(type==='load'){
-   generation=gen;lastRequest++;nodes.clear();pendingNodes.clear();const deadline=Date.now()+45000;const previous=input,pending=conversion;input=undefined;track=undefined;pixels=undefined;info=undefined;sink=undefined;frameTime=-1;start=0;if(pending)await bounded(pending.cancel(),10000,'Video export cancellation timed out.').catch(()=>{});previous?.dispose();if(gen!==generation)return;
-   assertVideoBytes(data.blob.size,platform);
-   const opened=new Input({source:new BlobSource(data.blob),formats:[MP4,QTFF]});opening=opened;
+   generation=gen;lastRequest++;nodes.clear();pendingNodes.clear();const deadline=Date.now()+45000;const previous=input,pending=conversion;input=undefined;validateDesktopSource=undefined;track=undefined;pixels=undefined;info=undefined;sink=undefined;frameTime=-1;start=0;if(pending)await bounded(pending.cancel(),10000,'Video export cancellation timed out.').catch(()=>{});previous?.dispose();if(gen!==generation)return;
+   const desktopSource:DesktopVideoSource|undefined=data.desktopSource;
+   assertVideoBytes((desktopSource??data.blob).size,platform);
+   const local=desktopSource?desktopIO.source(desktopSource,()=>checkLoad(gen)):undefined;
+   const metadataSource=local?.metadata??data.blob;
+   const opened=new Input({source:local?.input??new BlobSource(data.blob),formats:[MP4,QTFF]});opening=opened;
    const video=await readLoad(opened.getPrimaryVideoTrack(),deadline);checkLoad(gen);if(!video)throw new PlatformLimitError('unreadable',platform);
    const duration=await readLoad(opened.computeDuration(),deadline);checkLoad(gen);
    const width=await readLoad(video.getDisplayWidth(),deadline),height=await readLoad(video.getDisplayHeight(),deadline);checkLoad(gen);
@@ -64,17 +74,17 @@ ctx.onmessage=async({data})=>{
    if(typeof VideoDecoder==='undefined')throw new Error('This browser cannot decode video for editing. Try a recent Chrome/Edge browser or the Android app.');
    const colorSpace=await readLoad(video.getColorSpace(),deadline);
    const codecString=await readLoad(video.getCodecParameterString(),deadline);
-   if(hasHdrTransfer(colorSpace)||isDolbyVisionCodec(codecString)||await readLoad(hasDolbyVisionMetadata(data.blob),deadline)){
+   if(hasHdrTransfer(colorSpace)||isDolbyVisionCodec(codecString)||await readLoad(hasDolbyVisionMetadata(metadataSource),deadline)){
     checkLoad(gen);
     if(isMediaPlatform(data.platform)&&data.platform!=='android-apk')throw new PlatformLimitError('hdr-unsupported',data.platform);
-    if(gen===generation){opened.dispose();opening=undefined;send({type:'hdr-needed',gen,width,height,duration,name:typeof data.blob.name==='string'?data.blob.name:''});}
+    if(gen===generation){const name=(desktopSource??data.blob).name;opened.dispose();opening=undefined;send({type:'hdr-needed',gen,width,height,duration,name:typeof name==='string'?name:''});}
     return;
    }
    if(!(await readLoad(video.canDecode(),deadline,true))){checkLoad(gen);throw new Error(`This device cannot decode ${await readLoad(video.getCodec(),deadline)??'this codec'}. iPhone HEVC/MOV support depends on the device. Try an H.264 SDR copy.`);}checkLoad(gen);
    const stats=await readLoad(video.computePacketStats(100),deadline);checkLoad(gen);
    const [outputWidth,outputHeight]=videoSize(width,height);
    const first=Math.max(0,await readLoad(video.getFirstTimestamp(),deadline));checkLoad(gen);
-   let creationDate:Date|undefined;try{if(deadline-Date.now()>5000)creationDate=await bounded(readMp4CreationDate(data.blob),5000,'Video date metadata timed out.');}catch(error){console.error(error);}checkLoad(gen);
+   let creationDate:Date|undefined;try{if(deadline-Date.now()>5000)creationDate=await bounded(readMp4CreationDate(metadataSource),5000,'Video date metadata timed out.');}catch(error){console.error(error);}checkLoad(gen);
    const codec=await readLoad(video.getCodec(),deadline),hasAudio=!!(await readLoad(opened.getPrimaryAudioTrack(),deadline));checkLoad(gen);
    const metadata:VideoInfo={duration:Math.max(.001,duration-first),codec:codec??'unknown',hasAudio,outputWidth,outputHeight,frameRate:Math.min(30,Math.max(1,stats.averagePacketRate||30)),sourceWidth:width,sourceHeight:height,sourceFrameRate:Math.max(1,stats.averagePacketRate||30),...(creationDate?{creationDate}:{})};
    const [previewWidth,previewHeight]=videoSize(width,height,960,540);
@@ -83,7 +93,7 @@ ctx.onmessage=async({data})=>{
    const image=wrapped.canvas.getContext('2d')!.getImageData(0,0,previewWidth,previewHeight);
    const analysis=analyse(image.data,image.width,image.height),original=bitmap(image);
    send({type:'loaded',gen,width,height,video:metadata,analysis,original},[original]);
-   input=opened;opening=undefined;track=video;start=first;info=metadata;sink=reader;pixels=image;frameTime=0;
+   input=opened;validateDesktopSource=local?.validate;opening=undefined;track=video;start=first;info=metadata;sink=reader;pixels=image;frameTime=0;
   }else if(type==='sample-neutral'&&gen===generation){
    const recipe=ensureRecipe(data.recipe),time=Number(data.time)||0,image=frameTime===time&&pixels?pixels:await frame(time);if(gen!==generation)return;
    let base:Uint8ClampedArray|undefined;
@@ -105,15 +115,29 @@ ctx.onmessage=async({data})=>{
    const original=bitmap(image),edited=bitmap(new ImageData(renderPixels(image.data,recipe,base),image.width,image.height));
    send({type:'rendered',gen,request,bitmap:edited,original,analysis:analyse(image.data,image.width,image.height)},[edited,original]);
   }else if(type==='export'&&gen===generation&&input&&track&&info){
+   if(desktopOutput){
+    const previous=desktopExportFinished;
+    const finished=new Promise<void>(resolve=>{releaseDesktopExport=resolve;});
+    desktopExportFinished=finished;
+    void finished.then(()=>{if(desktopExportFinished===finished)desktopExportFinished=undefined;});
+    if(previous)await previous;
+    if(gen!==generation||!input||!track||!info)return;
+   }
    if(conversion?.state==='executing')throw new Error('A video export is already running.');
-   const recipe:Recipe=ensureRecipe(data.recipe),mode:VideoExportMode=data.exportMode==='source'?'source':'compatible',exportPlan=videoExportPlan({...info,hasAudio:info.hasAudio&&data.keepAudio!==false},mode,platform),target=new BufferTarget();
+   const validateSource=validateDesktopSource;
+   if(validateSource){await validateSource();if(gen!==generation||!input||!track||!info)return;}
+   const recipe:Recipe=ensureRecipe(data.recipe),mode:VideoExportMode=data.exportMode==='source'?'source':'compatible',exportPlan=videoExportPlan({...info,hasAudio:info.hasAudio&&data.keepAudio!==false},mode,platform);
    if(!exportPlan.supported)throw new PlatformLimitError('too-large',platform,{unit:'bytes',actual:exportPlan.estimatedBytes,limit:exportPlan.maxOutputBytes});
    if(!(await canEncodeVideo('avc',{width:exportPlan.width,height:exportPlan.height,bitrate:exportPlan.bitrate,frameRate:exportPlan.frameRate??info.sourceFrameRate??info.frameRate})))throw new Error(`This device cannot encode H.264 at the requested resolution, frame rate and quality. Choose compatible quality or use a device that supports this export.`);
    const times=timesFor(recipe,info.duration),plan:ColourNode[]=[];
    if(isAI(recipe)){for(let i=0;i<times.length;i++){plan.push(await getNode(recipe,times[i],gen,request));if(gen!==generation)return;send({type:'progress',gen,request,progress:Math.round((i+1)/times.length*20)});}}
    if(gen!==generation)return;
+   let lastActivity=Date.now();
+   const disk=desktopOutput?desktopIO.output(desktopOutput,()=>{if(gen!==generation)throw new Error('Export cancelled.');},()=>{lastActivity=Date.now();}):undefined;
+   const buffer=disk?undefined:new BufferTarget();
+   const target=disk?.target??buffer!;
    target.on('write',({end})=>{if(end>exportPlan.maxOutputBytes)throw new PlatformLimitError('too-large',platform,{unit:'bytes',actual:end,limit:exportPlan.maxOutputBytes});});
-   const output=new Output({format:new Mp4OutputFormat({fastStart:false}),target});let lastActivity=Date.now();
+   const output=new Output({format:new Mp4OutputFormat({fastStart:false}),target});
    const sourceTags=data.keepMetadata===true?await input.getMetadataTags():undefined;
    const tags=videoMetadataTags(sourceTags??{},data.keepMetadata===true);
    const canvas=new OffscreenCanvas(exportPlan.width,exportPlan.height),c=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})!;
@@ -132,9 +156,27 @@ ctx.onmessage=async({data})=>{
    current.onProgress=progress=>{lastActivity=Date.now();if(gen===generation)send({type:'progress',gen,request,progress:Math.min(95,Math.round(plan.length?20+progress*75:progress*95))});};
    let watchdog:ReturnType<typeof setInterval>|undefined;
    const stalled=new Promise<never>((_,reject)=>{watchdog=setInterval(()=>{if(Date.now()-lastActivity>60000)reject(new Error('Video processing stopped responding. Try an H.264 SDR copy or a shorter clip.'));},5000);});
-   try{await Promise.race([current.execute(),stalled]);if(gen!==generation)return;if(!target.buffer)throw new Error('Video export produced no output.');let metadataWarning:string|undefined;if(data.keepMetadata===true&&info.creationDate&&!patchMp4CreationDate(target.buffer,info.creationDate))metadataWarning='The video was exported, but its source creation date could not be preserved.';send({type:'exported',gen,request,blob:new Blob([target.buffer],{type:'video/mp4'}),...(metadataWarning?{metadataWarning}:{})});}
+   try{
+    await Promise.race([current.execute(),stalled]);if(gen!==generation)return;
+    if(validateSource){await validateSource();if(gen!==generation)return;}
+    const date=data.keepMetadata===true?info.creationDate:undefined;
+    const warning='The video was exported, but its source creation date could not be preserved.';
+    if(disk){
+     const {result,datePatched}=await disk.finish(date);if(gen!==generation)return;
+     send({type:'exported',gen,request,desktopOutput:result,...(date&&!datePatched?{metadataWarning:warning}:{})});
+     desktopCompleted=true;
+    }else{
+     if(!buffer?.buffer)throw new Error('Video export produced no output.');
+     const metadataWarning=date&&!patchMp4CreationDate(buffer.buffer,date)?warning:undefined;
+     send({type:'exported',gen,request,blob:new Blob([buffer.buffer],{type:'video/mp4'}),...(metadataWarning?{metadataWarning}:{})});
+    }
+   }
    catch(error){await current.cancel().catch(cancelError=>{console.error(cancelError);});throw error;}
    finally{clearInterval(watchdog);if(conversion===current)conversion=undefined;canvas.width=canvas.height=1;}
   }
  }catch(error){if(type==='custom-model'&&data.silent)return;opening?.dispose();if(error instanceof VideoTransientError){console.error(error);if(gen===generation)send({type:'error',gen,request,operation:type,message:error.message,retryable:true});return;}const classified=classifyMediaFailure(error,platform,type==='export'?'export':'load');const limit=classified instanceof PlatformLimitError?classified:undefined;const message=classified instanceof Error?classified.message:'This video could not be processed.';if(gen===generation)send({type:'error',gen,request,operation:type,message,retryable:false,...(limit?{code:limit.code,actual:limit.actual,limit:limit.limit,platform:limit.platform}:{})});}
+ finally{
+  if(desktopOutput&&!desktopCompleted)await desktopIO.cancel(desktopOutput).catch(error=>console.error(error));
+  releaseDesktopExport?.();
+ }
 };

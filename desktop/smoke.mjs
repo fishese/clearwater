@@ -8,6 +8,7 @@ import {_electron} from '../editor/node_modules/playwright/index.mjs';
 const require=createRequire(import.meta.url), root=fileURLToPath(new URL('.',import.meta.url));
 const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
 env.CLEARWATER_SMOKE_PROFILE=randomUUID();
+const reportDir=resolve(root,'test-results',`photo-${env.CLEARWATER_SMOKE_PROFILE}`);
 const electron=await _electron.launch({executablePath:require('electron'),args:[resolve(root)],env,timeout:30000,acceptDownloads:true});
 console.log('Electron connected.');
 const watchdog=setTimeout(()=>{console.error('Compatibility smoke exceeded 90 seconds.');electron.process().kill();},90000);
@@ -47,7 +48,7 @@ try {
   console.log('Synthetic photo submitted.');
   try {await page.waitForFunction(()=>document.querySelector('.top-actions .primary')?.disabled===false,null,{timeout:30000});}
   catch(error) {
-    const dir=resolve(root,'test-results');await mkdir(dir,{recursive:true});
+    const dir=reportDir;await mkdir(dir,{recursive:true});
     console.error('Photo readiness diagnostic:',await page.evaluate(()=>({toasts:Array.from(document.querySelectorAll('.toast,[role="status"],[role="alert"]')).map(e=>e.textContent),buttons:Array.from(document.querySelectorAll('.top-actions button')).map(e=>({text:e.textContent,disabled:e.disabled})),body:document.body.innerText.slice(0,7000)})));
     await page.screenshot({path:resolve(dir,'photo-failure.png'),timeout:5000}).catch(console.error);
     throw error;
@@ -56,7 +57,7 @@ try {
   console.log('Photo rendered.');
   // Default bundled AI model must have loaded and rendered in the unchanged worker.
   assert.ok(await page.locator('canvas[aria-label="Edited photo"]').count());
-  const dir=resolve(root,'test-results');await mkdir(dir,{recursive:true});
+  const dir=reportDir;await mkdir(dir,{recursive:true});
   const outputPath=resolve(dir,'desktop-synthetic-restore.jpg');
   // The prototype uses its own Electron session partition, outside Playwright's
   // default-context download manager. Observe and save on that exact session.

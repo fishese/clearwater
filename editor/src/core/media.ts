@@ -21,8 +21,12 @@ export interface VideoMetadataTags {title?:string;description?:string;comment?:s
 const MP4_EPOCH_OFFSET=2_082_844_800;
 const MP4_CONTAINER_BOXES=new Set(['moov','trak','mdia']);
 const MP4_TIME_BOXES=new Set(['mvhd','tkhd','mdhd']);
+export interface VideoMetadataSource {
+ size:number;
+ slice(start:number,end:number):{arrayBuffer():Promise<ArrayBuffer>};
+}
 function readU32(data:DataView,offset:number){return data.getUint32(offset,false);}
-async function boxHeader(blob:Blob,offset:number,end:number){
+async function boxHeader(blob:VideoMetadataSource,offset:number,end:number){
  if(offset+8>end)return null;
  const bytes=await blob.slice(offset,Math.min(end,offset+16)).arrayBuffer(),view=new DataView(bytes);
  const size32=readU32(view,0),type=String.fromCharCode(view.getUint8(4),view.getUint8(5),view.getUint8(6),view.getUint8(7));
@@ -33,7 +37,7 @@ async function boxHeader(blob:Blob,offset:number,end:number){
  return {type,size:Number(size),headerSize};
 }
 /** Reads only MP4 box headers and the movie header; large mdat payloads are skipped as Blob ranges. */
-export async function readMp4CreationDate(blob:Blob):Promise<Date|undefined>{
+export async function readMp4CreationDate(blob:VideoMetadataSource):Promise<Date|undefined>{
  let offset=0,moovStart=-1,moovEnd=0,boxes=0;
  while(offset<blob.size&&boxes++<4096){const header=await boxHeader(blob,offset,blob.size);if(!header)return undefined;if(header.type==='moov'){moovStart=offset+header.headerSize;moovEnd=offset+header.size;break;}offset+=header.size;}
  if(moovStart<0)return undefined;

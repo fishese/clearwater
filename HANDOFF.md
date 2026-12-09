@@ -1,5 +1,12 @@
 # Handoff
 
+## Desktop production output checkpoint (10 December 2026)
+
+- [x] Merged verified main `c132a8e` into `codex/desktop-feasibility` at `7514c50`, preserving the three stashes, IDE files and previous ignored desktop evidence. Main includes the 1.0.17 changes; no version or signing change was made in this work.
+- [x] Integrated positioned/backpressured desktop output into the production video worker and existing editor's ordinary video export. Native Save As stages on the target volume and publishes without overwriting; it requires hard links. The input still uses a browser File stored in IndexedDB and existing input/output limits. The Share route remains Blob-based. Cancelling or failing Save As discards the result and retry re-encodes.
+- [x] 310 shared tests, 8 desktop tests (outside sandbox for Windows hard-link support), production build, synthetic Electron default-model photo smoke and two-second production video parity pass. A held production write cancelled, removed its partial and retried on the same worker; source hash unchanged and output decoded. A two-second Balanced/Source export took 926 ms, sampled aggregate Electron working-set max 921,184 KiB over nine observations; this is not a true peak or large-file evidence.
+- [ ] Desktop remains experimental. Next implement durable file-backed video library references, identity checking and relink while preserving recipes and originals; the ranged input adapter exists but is not connected to App. Validate restart/relink, no IndexedDB original, disk failures and finalization races, broader recipes/quality, longer/larger workloads and macOS. Keep larger photos behind a separate decoder/encoder gate. No merge to main, release, publication, deployment, version bump or signing changes authorized.
+
 ## Desktop feasibility checkpoint (15 November 2026)
 
 - [x] Branch `codex/desktop-feasibility` starts at verified remote main `6e07837`. The unrelated October review change, IDE files and three stashes remain intact. Isolated Electron shell passes synthetic photo import, default WWE-UIE inference, preview and JPEG download; ready in 1.764 s. Four desktop I/O/shell tests, 294 shared tests and production build pass.

@@ -11,6 +11,8 @@ app.setPath('userData', path.join(__dirname, 'profile', smokeProfile || 'manual'
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([{scheme:'clearwater', privileges:{standard:true, secure:true, supportFetchAPI:true, stream:true, allowServiceWorkers:true}}]);
 let win;
+let fileIO;
+let fileIOClosed = false;
 app.whenReady().then(async () => {
   const isolated = session.fromPartition('persist:clearwater-desktop-feasibility');
   isolated.protocol.handle('clearwater', async request => {
@@ -30,8 +32,19 @@ app.whenReady().then(async () => {
   win.webContents.on('will-navigate', (event, url) => {if (!isAppUrl(url)) event.preventDefault();});
   win.webContents.on('will-attach-webview', event => event.preventDefault());
   const ioBridge = path.join(__dirname, 'ipc.cjs');
-  if (existsSync(ioBridge)) app.clearwaterFileIO = await require(ioBridge).installFileIO({ipcMain, dialog, window:win});
+  if (existsSync(ioBridge)) {
+    fileIO = await require(ioBridge).installFileIO({ipcMain, dialog, window:win});
+    app.clearwaterFileIO = fileIO.harness;
+  }
   win.once('ready-to-show', () => win.show());
   await win.loadURL(`${APP_ORIGIN}/`);
 }).catch(error => {console.error(error); app.exit(1);});
 app.on('window-all-closed', () => app.quit());
+app.on('before-quit', event => {
+  if (!fileIO || fileIOClosed) return;
+  event.preventDefault();
+  void fileIO.close().finally(() => {
+    fileIOClosed = true;
+    app.quit();
+  });
+});

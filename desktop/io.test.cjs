@@ -1,6 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
+const {writeFileSync}=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const {createFileIO,MAX_CHUNK,MAX_OUTPUT}=require('./io.cjs');
@@ -37,4 +38,57 @@ test('cancel removes only its partial output; changed source is rejected',async(
     await fs.writeFile(source,'changed');await assert.rejects(io.read({token:opened.token,offset:0,length:1}),/changed/);
     assert.equal((await fs.readFile(source)).toString(),'changed');
   }finally{await io.close();await fs.rm(base,{recursive:true,force:true});}
+});
+
+test('desktop Save As preserves originals, handles destination collisions and cleans managed output',async t=>{
+  const base=await fs.mkdtemp(path.join(os.tmpdir(),'clearwater-io-test-'));
+  t.after(()=>fs.rm(base,{recursive:true,force:true}));
+  const io=await createFileIO({tempRoot:base,retainFinalized:false});
+  try{
+    const original=path.join(base,'original.mp4');
+    await fs.writeFile(original,'original');
+    const source=await io.openSource(original);
+    const out=await io.createOutput();
+    await io.write({...out,offset:0,data:Buffer.from('restored')});
+    await assert.rejects(io.saveOutput({...out,destination:original}),/unfinished/);
+    await io.finalize(out);
+    const temporary=io.resultPath(out.token);
+    await assert.rejects(io.saveOutput({...out,destination:original}),/already exists/);
+    assert.equal(await fs.readFile(original,'utf8'),'original');
+    assert.equal(await fs.readFile(temporary,'utf8'),'restored');
+
+    const destination=path.join(base,'edited.mp4');
+    assert.deepEqual(await io.saveOutput({...out,destination,isCancelled:()=>true}),{status:'cancelled'});
+    await assert.rejects(fs.stat(destination),{code:'ENOENT'});
+    assert.equal(await fs.readFile(temporary,'utf8'),'restored');
+    await assert.rejects(io.saveOutput({...out,destination,isCancelled:()=>{
+      writeFileSync(destination,'concurrent file');
+      return false;
+    }}),{code:'EEXIST'});
+    assert.equal(await fs.readFile(destination,'utf8'),'concurrent file');
+    await fs.unlink(destination);
+    assert.deepEqual(await io.saveOutput({...out,destination}),{status:'saved',name:'edited.mp4'});
+    await assert.rejects(fs.stat(temporary),{code:'ENOENT'});
+    await io.cancel(out);
+    await io.closeSource(source);
+    assert.equal(await fs.readFile(destination,'utf8'),'restored');
+  }finally{await io.close();}
+  assert.deepEqual((await fs.readdir(base)).sort(),['edited.mp4','original.mp4']);
+});
+
+test('closing production desktop I/O removes unfinished and unsaved exports',async t=>{
+  const base=await fs.mkdtemp(path.join(os.tmpdir(),'clearwater-io-test-'));
+  t.after(()=>fs.rm(base,{recursive:true,force:true}));
+  const io=await createFileIO({tempRoot:base,retainFinalized:false});
+  try{
+    const ready=await io.createOutput();
+    await io.write({...ready,offset:0,data:Buffer.from('ready')});
+    await io.finalize(ready);
+    await io.createOutput();
+    await assert.rejects(io.createOutput(),/Save or discard/);
+    await io.cancel(ready);
+    await assert.rejects(io.read({...ready,offset:0,length:1}),/closed/);
+    await io.finalize(await io.createOutput());
+  }finally{await io.close();}
+  assert.deepEqual(await fs.readdir(base),[]);
 });

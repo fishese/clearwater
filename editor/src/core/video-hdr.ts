@@ -1,3 +1,5 @@
+import type {VideoMetadataSource} from './media';
+
 /** Wide colour primaries and a 10-bit codec do not, by themselves, mean HDR. */
 export function hasHdrTransfer(colorSpace: {primaries?: string | null;transfer?: string | null;matrix?: string | null;fullRange?: boolean | null}): boolean {
  return colorSpace.transfer === 'pq' || colorSpace.transfer === 'hlg'
@@ -55,7 +57,7 @@ function hasDolbyVisionBoxes(bytes:Uint8Array,start:number,end:number,budget:{bo
 }
 
 /** Mediabunny does not expose Dolby Vision sample-entry boxes, so check the MOV/MP4 moov atom. */
-export async function hasDolbyVisionMetadata(blob: Blob): Promise<boolean> {
+export async function hasDolbyVisionMetadata(blob: VideoMetadataSource): Promise<boolean> {
  let offset=0;
  for(let atoms=0;atoms<4096&&offset+8<=blob.size;atoms++){
   const header=new DataView(await blob.slice(offset,Math.min(offset+16,blob.size)).arrayBuffer());

@@ -1,6 +1,6 @@
 // Real production worker vs file-backed adapter; synthetic video only, same runtime.
 import assert from 'node:assert/strict';
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile, stat} from 'node:fs/promises';
 import {createHash, randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {execFileSync, spawnSync} from 'node:child_process';
@@ -8,9 +8,11 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {_electron} from '../editor/node_modules/playwright/index.mjs';
 const require=createRequire(import.meta.url),root=fileURLToPath(new URL('.',import.meta.url));
-const fixtureEnv={...process.env,CW_VIDEO_SECONDS:'2',CW_VIDEO_REPORT_PREFIX:'parity'};
+const runId=randomUUID();
+const prefix=`parity-${runId}`;
+const fixtureEnv={...process.env,CW_VIDEO_SECONDS:'2',CW_VIDEO_REPORT_PREFIX:prefix};
 const ffmpeg=execFileSync('python',[resolve(root,'create-video-fixture.py')],{env:fixtureEnv,encoding:'utf8',windowsHide:true,timeout:20000}).trim();
-const fixture=resolve(root,'test-results/parity-input.mp4'),dir=resolve(root,'test-results/quality-parity');
+const fixture=resolve(root,`test-results/${prefix}-input.mp4`),dir=resolve(root,`test-results/${prefix}`);
 await mkdir(dir,{recursive:true});
 const hash=async file=>createHash('sha256').update(await readFile(file)).digest('hex'),originalHash=await hash(fixture);
 const env={...process.env,CLEARWATER_SMOKE_PROFILE:randomUUID()};delete env.ELECTRON_RUN_AS_NODE;
@@ -33,18 +35,18 @@ try {
   await page.getByLabel('Correction engine',{exact:true}).selectOption('balanced');await ready();
   await page.getByLabel('Video quality',{exact:true}).selectOption('source');
   const production=resolve(dir,'production.mp4');
-  await app.evaluate(({app,BrowserWindow},output)=>{
-    app.parityDownload='waiting';
-    BrowserWindow.getAllWindows()[0].webContents.session.once('will-download',(_event,item)=>{
-      item.setSavePath(output);app.parityDownload='started';item.once('done',(_event,state)=>app.parityDownload=state);
-    });
-  },production);
+  await app.evaluate(({dialog},output)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:output});},production);
   stage='production export';console.log(stage);
-  await page.getByRole('button',{name:'Download instead',exact:true}).click();
+  const started=Date.now(),samples=[];
+  await page.getByRole('button',{name:'Export video',exact:true}).click();
   const deadline=Date.now()+20000;
-  while(await app.evaluate(({app})=>app.parityDownload)!=='completed'){
-    assert.ok(Date.now()<deadline,'Production partition download timed out');await new Promise(r=>setTimeout(r,100));
+  while(true){
+    samples.push((await app.evaluate(({app})=>app.getAppMetrics())).reduce((total,p)=>total+(p.memory?.workingSetSize??0),0));
+    try {await stat(production);break;} catch(error){if(error.code!=='ENOENT')throw error;}
+    assert.ok(Date.now()<deadline,'Production native export timed out');await new Promise(r=>setTimeout(r,100));
   }
+  await page.waitForFunction(()=>!document.querySelector('[aria-labelledby="export-title"]'),null,{timeout:20000});
+  const exportElapsedMs=Date.now()-started;
   const settings=await page.evaluate(()=>window.parityProductionExport);
   assert.equal(settings.recipe.engine,'balanced');assert.equal(settings.exportMode,'source');
   await app.evaluate(({dialog},fixture)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[fixture]});},fixture);
@@ -64,9 +66,9 @@ try {
   assert.equal(pv.data.length,hv.data.length);assert.equal(pv.data.length,24*320*240*3);assert.equal(pv.times.length,24);assert.deepEqual(pv.times,hv.times);
   let sum=0,max=0;for(let i=0;i<pv.data.length;i++){const d=Math.abs(pv.data[i]-hv.data[i]);sum+=d;max=Math.max(max,d);}
   const audioIdentical=pa.data.equals(ha.data);
-  const report={fixture,originalHash,production,harness,recipe:settings.recipe,settings:{exportMode:settings.exportMode,keepAudio:settings.keepAudio,keepMetadata:settings.keepMetadata},video:{width:320,height:240,frames:pv.times.length,rgbBytes:pv.data.length,maxAbsoluteDifference:max,meanAbsoluteDifference:sum/pv.data.length,timestamps:pv.times},audio:{productionDecodedBytes:pa.data.length,harnessDecodedBytes:ha.data.length,identical:audioIdentical},versions:await app.evaluate(()=>process.versions),note:'Two-second synthetic parity only; not perceptual quality, capacity, HDR, AI sampling or hardware acceptance.'};
+  const report={fixture,originalHash,production,harness,recipe:settings.recipe,settings:{exportMode:settings.exportMode,keepAudio:settings.keepAudio,keepMetadata:settings.keepMetadata},video:{width:320,height:240,frames:pv.times.length,rgbBytes:pv.data.length,maxAbsoluteDifference:max,meanAbsoluteDifference:sum/pv.data.length,timestamps:pv.times},audio:{productionDecodedBytes:pa.data.length,harnessDecodedBytes:ha.data.length,identical:audioIdentical},exportElapsedMs,sampledWorkingSetKiB:{max:Math.max(...samples),count:samples.length},versions:await app.evaluate(()=>process.versions),note:'Two-second synthetic parity only; sampled process working set is not a true peak, and this is not perceptual quality, capacity, HDR, AI sampling or hardware acceptance.'};
   await writeFile(resolve(dir,'report.json'),JSON.stringify(report,null,2));
   assert.equal(max,0,'Decoded RGB pixels differ');assert.equal(audioIdentical,true,'Decoded audio differs');assert.equal(await hash(fixture),originalHash);assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({pass:true,video:report.video,audio:report.audio},null,2));
+  console.log(JSON.stringify({pass:true,video:report.video,audio:report.audio,exportElapsedMs,sampledWorkingSetKiB:report.sampledWorkingSetKiB},null,2));
 } catch(error){console.error('Parity failed at stage:',stage);throw error;}
 finally {clearTimeout(watchdog);await app.close();}
