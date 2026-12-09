@@ -18,7 +18,7 @@ interface SharePlugin {
 const nativeShare=registerPlugin<SharePlugin>('ClearWaterShare');
 
 function validate(file:Blob,name:string,allowWebRecipe=false){
-  if(!Number.isSafeInteger(file.size)||file.size<=0)throw new Error('This file is too large to share.');
+  if(!Number.isSafeInteger(file.size)||file.size<=0)throw new Error('The exported file is empty.');
   const platform=sharePlatform();
   if(file.size>limitsFor(platform).exportBytes){
     const type=(file.type||mimeFromName(name)).toLowerCase().split(';',1)[0].trim();
@@ -33,7 +33,7 @@ function validate(file:Blob,name:string,allowWebRecipe=false){
   if(!extensionMatches)throw new Error('The file name and type do not match.');
   return type;
 }
-function mimeFromName(name:string){const ext=name.toLowerCase().split('.').pop();return ext==='png'?'image/png':ext==='mp4'?'video/mp4':'image/jpeg';}
+function mimeFromName(name:string){const ext=name.toLowerCase().split('.').pop();return ext==='png'?'image/png':ext==='mp4'?'video/mp4':ext==='json'?'application/json':'image/jpeg';}
 function encodeBase64(bytes:Uint8Array){
   let binary='';
   for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,Math.min(i+0x8000,bytes.length)));
@@ -73,13 +73,15 @@ export async function shareWebFile(blob:Blob,name:string,nav:WebShareNavigator,i
 }
 
 /** A batch ZIP has its own validation path; ordinary photo/video sharing stays unchanged. */
-export async function shareWebBatchArchive(blob:Blob,name:string,nav:WebShareNavigator):Promise<void>{
+export async function shareWebBatchArchive(blob:Blob,name:string,nav:WebShareNavigator,iosWeb=false):Promise<void>{
   if(!Number.isSafeInteger(blob.size)||blob.size<=0)throw new Error('The exported file is empty.');
   assertExportBytes(blob.size,'photo',sharePlatform());
   if(blob.type.toLowerCase()!=='application/zip'||!name.toLowerCase().endsWith('.zip')||name.length>220||/[\\/\u0000-\u001f\u007f]/.test(name)||name.trim()!==name)throw new Error('This file type cannot be shared.');
   if(typeof nav.share!=='function')throw new Error('File sharing is not available in this browser.');
   const file=new File([blob],name,{type:'application/zip'});
-  if(typeof nav.canShare==='function'&&!nav.canShare({files:[file]}))throw new Error('This browser cannot share this file.');
+  let canShareFiles=false;
+  if(typeof nav.canShare==='function'){try{canShareFiles=nav.canShare({files:[file]})===true;}catch{canShareFiles=false;}}
+  if(!canShareFiles&&!iosWeb)throw new Error('This browser cannot share this file.');
   await nav.share({files:[file]});
 }
 
@@ -90,18 +92,11 @@ export async function shareExport(blob:Blob,name:string):Promise<void>{
   if(platform==='android'){
     const {id}=await nativeShare.beginShare({name,type,size:blob.size});
     try{
-      const reader=blob.stream().getReader();let carry=new Uint8Array(0);
-      try{
-        while(true){
-          const {done,value}=await reader.read();
-          let bytes=value;
-          if(carry.length){const joined=new Uint8Array(carry.length+(value?.length??0));joined.set(carry);if(value)joined.set(value,carry.length);bytes=joined;carry=new Uint8Array(0);}
-          if(bytes){let offset=0;while(bytes.length-offset>=CHUNK_BYTES){await nativeShare.writeShareChunk({id,data:encodeBase64(bytes.subarray(offset,offset+CHUNK_BYTES))});offset+=CHUNK_BYTES;}if(offset<bytes.length)carry=bytes.slice(offset);}
-          if(done)break;
-        }
-        if(carry.length)await nativeShare.writeShareChunk({id,data:encodeBase64(carry)});
-        await nativeShare.finishShare({id});
-      }finally{reader.releaseLock();}
+      for(let offset=0;offset<blob.size;offset+=CHUNK_BYTES){
+        const bytes=new Uint8Array(await blob.slice(offset,offset+CHUNK_BYTES).arrayBuffer());
+        await nativeShare.writeShareChunk({id,data:encodeBase64(bytes)});
+      }
+      await nativeShare.finishShare({id});
     }catch(error){try{await nativeShare.cancelShare({id});}catch(cancelError){console.error(cancelError);}console.error(error);throw normalizeMediaError(error,sharePlatform());}
     return;
   }

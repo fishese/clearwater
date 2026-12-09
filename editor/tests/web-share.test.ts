@@ -83,4 +83,27 @@ describe('iPhone Safari save',()=>{
     await expect(shareWebBatchArchive(archive,'../batch.zip',{canShare:()=>true,share})).rejects.toThrow('type cannot be shared');
     await expect(shareWebFile(archive,'clearwater-batch.zip',{canShare:()=>true,share},true)).rejects.toThrow('type cannot be shared');
   });
+
+  it('reports an empty blob with the empty-file message',async()=>{
+    const share=vi.fn(async()=>{}),nav={canShare:()=>true,share};
+    await expect(shareWebFile(new Blob([],{type:'image/jpeg'}),'dive-restore.jpg',nav,false)).rejects.toThrow('The exported file is empty.');
+    expect(share).not.toHaveBeenCalled();
+  });
+
+  it('infers application/json when a recipe JSON blob has an empty MIME type',async()=>{
+    const share=vi.fn(async()=>{}),nav={canShare:()=>true,share};
+    await shareWebFile(new Blob(['{"engine":"balanced"}']),'clearwater-recipe.json',nav,false);
+    expect(share).toHaveBeenCalledWith({files:[expect.objectContaining({name:'clearwater-recipe.json',type:'application/json'})]});
+  });
+
+  it('shares a batch ZIP on iOS web even when canShare returns false or throws',async()=>{
+    const archive=new Blob(['zip'],{type:'application/zip'});
+    const shareFalse=vi.fn(async()=>{});
+    await shareWebBatchArchive(archive,'clearwater-batch.zip',{canShare:()=>false,share:shareFalse},true);
+    expect(shareFalse).toHaveBeenCalledOnce();
+    const shareThrow=vi.fn(async()=>{});
+    await shareWebBatchArchive(archive,'clearwater-batch.zip',{canShare:()=>{throw new Error('unsupported');},share:shareThrow},true);
+    expect(shareThrow).toHaveBeenCalledOnce();
+    await expect(shareWebBatchArchive(archive,'clearwater-batch.zip',{canShare:()=>{throw new Error('unsupported');},share:shareThrow},false)).rejects.toThrow('This browser cannot share this file.');
+  });
 });

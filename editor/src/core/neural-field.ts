@@ -123,22 +123,50 @@ function clampDeviation(value: number) {
 /** Guided upsample of a cached field. Strips must pass the full-image width, height and origin. */
 export function transferField(input: Uint8ClampedArray, width: number, height: number, guided: GuidedField, offsetY = 0, fullHeight = height, offsetX = 0, fullWidth = width): Uint8ClampedArray {
   const {field, coef, size} = guided;
-  const out = new Uint8ClampedArray(input.length), sample = new Float32Array(12);
+  const out = new Uint8ClampedArray(input.length);
   const lumaKeep = GUIDED_LUMA_SCALE - 1;
+  const maxIndex = size - 1;
+  const x0Arr = new Int32Array(width);
+  const x1Arr = new Int32Array(width);
+  const txArr = new Float64Array(width);
+  for (let x = 0; x < width; x++) {
+    const fx = Math.max(0, Math.min(maxIndex, (x + offsetX + .5) / fullWidth * size - .5));
+    const x0 = Math.floor(fx);
+    x0Arr[x] = x0;
+    x1Arr[x] = Math.min(maxIndex, x0 + 1);
+    txArr[x] = fx - x0;
+  }
   for (let y = 0; y < height; y++) {
-    const fy = Math.max(0, Math.min(size - 1, (y + offsetY + .5) / fullHeight * size - .5)), y0 = Math.floor(fy), y1 = Math.min(size - 1, y0 + 1), ty = fy - y0;
+    const fy = Math.max(0, Math.min(maxIndex, (y + offsetY + .5) / fullHeight * size - .5));
+    const y0 = Math.floor(fy), y1 = Math.min(maxIndex, y0 + 1), ty = fy - y0;
+    const oneMinusTy = 1 - ty;
+    const row0 = y0 * size, row1 = y1 * size, rowOut = y * width;
     for (let x = 0; x < width; x++) {
-      const fx = Math.max(0, Math.min(size - 1, (x + offsetX + .5) / fullWidth * size - .5)), x0 = Math.floor(fx), x1 = Math.min(size - 1, x0 + 1), tx = fx - x0, i = (y * width + x) * 4;
-      const w00 = (1 - tx) * (1 - ty), w01 = tx * (1 - ty), w10 = (1 - tx) * ty, w11 = tx * ty;
-      const p00 = y0 * size + x0, p01 = y0 * size + x1, p10 = y1 * size + x0, p11 = y1 * size + x1;
-      for (let k = 0; k < 12; k++) sample[k] = coef[p00 * 12 + k] * w00 + coef[p01 * 12 + k] * w01 + coef[p10 * 12 + k] * w10 + coef[p11 * 12 + k] * w11;
+      const x0 = x0Arr[x], x1 = x1Arr[x], tx = txArr[x], oneMinusTx = 1 - tx;
+      const i = (rowOut + x) * 4;
+      const w00 = oneMinusTx * oneMinusTy, w01 = tx * oneMinusTy, w10 = oneMinusTx * ty, w11 = tx * ty;
+      const p00 = row0 + x0, p01 = row0 + x1, p10 = row1 + x0, p11 = row1 + x1;
+      const c00 = p00 * 12, c01 = p01 * 12, c10 = p10 * 12, c11 = p11 * 12;
+      const s0 = coef[c00] * w00 + coef[c01] * w01 + coef[c10] * w10 + coef[c11] * w11;
+      const s1 = coef[c00 + 1] * w00 + coef[c01 + 1] * w01 + coef[c10 + 1] * w10 + coef[c11 + 1] * w11;
+      const s2 = coef[c00 + 2] * w00 + coef[c01 + 2] * w01 + coef[c10 + 2] * w10 + coef[c11 + 2] * w11;
+      const s3 = coef[c00 + 3] * w00 + coef[c01 + 3] * w01 + coef[c10 + 3] * w10 + coef[c11 + 3] * w11;
+      const s4 = coef[c00 + 4] * w00 + coef[c01 + 4] * w01 + coef[c10 + 4] * w10 + coef[c11 + 4] * w11;
+      const s5 = coef[c00 + 5] * w00 + coef[c01 + 5] * w01 + coef[c10 + 5] * w10 + coef[c11 + 5] * w11;
+      const s6 = coef[c00 + 6] * w00 + coef[c01 + 6] * w01 + coef[c10 + 6] * w10 + coef[c11 + 6] * w11;
+      const s7 = coef[c00 + 7] * w00 + coef[c01 + 7] * w01 + coef[c10 + 7] * w10 + coef[c11 + 7] * w11;
+      const s8 = coef[c00 + 8] * w00 + coef[c01 + 8] * w01 + coef[c10 + 8] * w10 + coef[c11 + 8] * w11;
+      const s9 = coef[c00 + 9] * w00 + coef[c01 + 9] * w01 + coef[c10 + 9] * w10 + coef[c11 + 9] * w11;
+      const s10 = coef[c00 + 10] * w00 + coef[c01 + 10] * w01 + coef[c10 + 10] * w10 + coef[c11 + 10] * w11;
+      const s11 = coef[c00 + 11] * w00 + coef[c01 + 11] * w01 + coef[c10 + 11] * w10 + coef[c11 + 11] * w11;
       const red = input[i] / 255, green = input[i + 1] / 255, blue = input[i + 2] / 255;
-      const bilinear0 = field[p00 * 3] * w00 + field[p01 * 3] * w01 + field[p10 * 3] * w10 + field[p11 * 3] * w11;
-      const bilinear1 = field[p00 * 3 + 1] * w00 + field[p01 * 3 + 1] * w01 + field[p10 * 3 + 1] * w10 + field[p11 * 3 + 1] * w11;
-      const bilinear2 = field[p00 * 3 + 2] * w00 + field[p01 * 3 + 2] * w01 + field[p10 * 3 + 2] * w10 + field[p11 * 3 + 2] * w11;
-      const guided0 = sample[0] * red + sample[1] * green + sample[2] * blue + sample[9];
-      const guided1 = sample[3] * red + sample[4] * green + sample[5] * blue + sample[10];
-      const guided2 = sample[6] * red + sample[7] * green + sample[8] * blue + sample[11];
+      const f00 = p00 * 3, f01 = p01 * 3, f10 = p10 * 3, f11 = p11 * 3;
+      const bilinear0 = field[f00] * w00 + field[f01] * w01 + field[f10] * w10 + field[f11] * w11;
+      const bilinear1 = field[f00 + 1] * w00 + field[f01 + 1] * w01 + field[f10 + 1] * w10 + field[f11 + 1] * w11;
+      const bilinear2 = field[f00 + 2] * w00 + field[f01 + 2] * w01 + field[f10 + 2] * w10 + field[f11 + 2] * w11;
+      const guided0 = s0 * red + s1 * green + s2 * blue + s9;
+      const guided1 = s3 * red + s4 * green + s5 * blue + s10;
+      const guided2 = s6 * red + s7 * green + s8 * blue + s11;
       const lumaAdjust = (lumaR * (guided0 - bilinear0) + lumaG * (guided1 - bilinear1) + lumaB * (guided2 - bilinear2)) * lumaKeep;
       const mixed0 = bilinear0 + clampDeviation(guided0 + lumaAdjust - bilinear0);
       const mixed1 = bilinear1 + clampDeviation(guided1 + lumaAdjust - bilinear1);

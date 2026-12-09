@@ -27,7 +27,7 @@ export function openDB():Promise<IDBDatabase> {
       if(!db.objectStoreNames.contains(CAMERA_ORIGINALS))db.createObjectStore(CAMERA_ORIGINALS,{keyPath:'id'});
       if(!db.objectStoreNames.contains(PHOTO_METADATA))db.createObjectStore(PHOTO_METADATA,{keyPath:'id'});
     };
-    r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+    r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(new Error('Local photo storage is busy in another tab.'));
   });
 }
 function finishTransaction<T>(db:IDBDatabase,tx:IDBTransaction,value:()=>T):Promise<T>{
@@ -51,15 +51,19 @@ function namedCameraFile(original:StoredPhoto,metadata?:PhotoMetadata):File {
 function validCameraCapture(value:unknown):value is CameraCapture {
   return !!value&&typeof value==='object';
 }
-async function readStores():Promise<{photos:StoredPhoto[]; originals:StoredPhoto[]; metadata:PhotoMetadata[]}> {
+async function readStores(stores:readonly [string,...string[]]=[PHOTOS,CAMERA_ORIGINALS,PHOTO_METADATA]):Promise<{photos:StoredPhoto[]; originals:StoredPhoto[]; metadata:PhotoMetadata[]}> {
   const db=await openDB();
-  const tx=db.transaction([PHOTOS,CAMERA_ORIGINALS,PHOTO_METADATA],'readonly');
-  const photos=tx.objectStore(PHOTOS).getAll(),originals=tx.objectStore(CAMERA_ORIGINALS).getAll(),metadata=tx.objectStore(PHOTO_METADATA).getAll();
-  let photoRows:StoredPhoto[]=[],originalRows:StoredPhoto[]=[],metadataRows:PhotoMetadata[]=[];
-  photos.onsuccess=()=>{photoRows=photos.result as StoredPhoto[];};
-  originals.onsuccess=()=>{originalRows=originals.result as StoredPhoto[];};
-  metadata.onsuccess=()=>{metadataRows=metadata.result as PhotoMetadata[];};
-  return finishTransaction(db,tx,()=>({photos:photoRows,originals:originalRows,metadata:metadataRows}));
+  try{
+    const tx=db.transaction([...stores],'readonly');
+    const photos=stores.includes(PHOTOS)?tx.objectStore(PHOTOS).getAll():null;
+    const originals=stores.includes(CAMERA_ORIGINALS)?tx.objectStore(CAMERA_ORIGINALS).getAll():null;
+    const metadata=stores.includes(PHOTO_METADATA)?tx.objectStore(PHOTO_METADATA).getAll():null;
+    let photoRows:StoredPhoto[]=[],originalRows:StoredPhoto[]=[],metadataRows:PhotoMetadata[]=[];
+    if(photos)photos.onsuccess=()=>{photoRows=photos.result as StoredPhoto[];};
+    if(originals)originals.onsuccess=()=>{originalRows=originals.result as StoredPhoto[];};
+    if(metadata)metadata.onsuccess=()=>{metadataRows=metadata.result as PhotoMetadata[];};
+    return finishTransaction(db,tx,()=>({photos:photoRows,originals:originalRows,metadata:metadataRows}));
+  }catch(error){db.close();throw error;}
 }
 let writeQueue:Promise<void>=Promise.resolve();
 function enqueueWrite<T>(run:()=>Promise<T>):Promise<T>{
@@ -89,46 +93,55 @@ export const savePhoto=(photo:StoredPhoto)=>enqueueWrite(async()=>{
   const {id,file,recipe,thumbnail,addedAt,pendingShare,cameraCapture,sourceUri}=photo;
   photo={id,file,recipe,thumbnail,addedAt,pendingShare,cameraCapture,sourceUri};
   const db=await openDB();
-  const tx=db.transaction(photo.cameraCapture?[PHOTOS,CAMERA_ORIGINALS,PHOTO_METADATA]:[PHOTOS,PHOTO_METADATA],'readwrite');
-  const {file:_,...metadata}=photo;
-  if(photo.cameraCapture){
-    const originals=tx.objectStore(CAMERA_ORIGINALS),existing=originals.get(photo.id);
-    existing.onsuccess=()=>{
-      const archived=existing.result as StoredPhoto|undefined;
-      // Never re-serialize an IndexedDB-backed File just to update a recipe or
-      // gallery name. WebKit can fail these repeated Blob writes.
-      if((!archived||!hasSourceBytes(archived.file))&&hasSourceBytes(photo.file))originals.put(photo);
-    };
-    tx.objectStore(PHOTOS).put(metadata);
-    tx.objectStore(PHOTO_METADATA).put(metadata);
-  }else{
-    const store=tx.objectStore(PHOTOS),existing=store.get(photo.id);
-    existing.onsuccess=()=>{
-      const current=existing.result as StoredPhoto|undefined;
-      if(current&&hasSourceBytes(current.file))tx.objectStore(PHOTO_METADATA).put(metadata);
-      else if(hasSourceBytes(photo.file)){store.put(photo);tx.objectStore(PHOTO_METADATA).put(metadata);}
-    };
-  }
-  return finishTransaction(db,tx,()=>undefined);
+  try{
+    const tx=db.transaction(photo.cameraCapture?[PHOTOS,CAMERA_ORIGINALS,PHOTO_METADATA]:[PHOTOS,PHOTO_METADATA],'readwrite');
+    const {file:_,...metadata}=photo;
+    if(photo.cameraCapture){
+      const originals=tx.objectStore(CAMERA_ORIGINALS),existing=originals.get(photo.id);
+      existing.onsuccess=()=>{
+        const archived=existing.result as StoredPhoto|undefined;
+        // Never re-serialize an IndexedDB-backed File just to update a recipe or
+        // gallery name. WebKit can fail these repeated Blob writes.
+        if((!archived||!hasSourceBytes(archived.file))&&hasSourceBytes(photo.file))originals.put(photo);
+        if((archived&&hasSourceBytes(archived.file))||hasSourceBytes(photo.file)){
+          tx.objectStore(PHOTOS).put(metadata);
+          tx.objectStore(PHOTO_METADATA).put(metadata);
+        }
+      };
+    }else{
+      const store=tx.objectStore(PHOTOS),existing=store.get(photo.id);
+      existing.onsuccess=()=>{
+        const current=existing.result as StoredPhoto|undefined;
+        if(current&&hasSourceBytes(current.file))tx.objectStore(PHOTO_METADATA).put(metadata);
+        else if(hasSourceBytes(photo.file)){store.put(photo);tx.objectStore(PHOTO_METADATA).put(metadata);}
+      };
+    }
+    return finishTransaction(db,tx,()=>undefined);
+  }catch(error){db.close();throw error;}
 });
 export const deletePhoto=(id:string)=>enqueueWrite(async()=>{
-  const db=await openDB(),tx=db.transaction([PHOTOS,CAMERA_ORIGINALS,PHOTO_METADATA],'readwrite');
-  tx.objectStore(PHOTOS).delete(id);tx.objectStore(CAMERA_ORIGINALS).delete(id);tx.objectStore(PHOTO_METADATA).delete(id);
-  return finishTransaction(db,tx,()=>undefined);
+  const db=await openDB();
+  try{
+    const tx=db.transaction([PHOTOS,CAMERA_ORIGINALS,PHOTO_METADATA],'readwrite');
+    tx.objectStore(PHOTOS).delete(id);tx.objectStore(CAMERA_ORIGINALS).delete(id);tx.objectStore(PHOTO_METADATA).delete(id);
+    return finishTransaction(db,tx,()=>undefined);
+  }catch(error){db.close();throw error;}
 });
 /** Remove a photo from the visible collection while retaining its private camera original. */
 export const removePhotoFromCollection=(id:string)=>enqueueWrite(async()=>{
-  const db=await openDB(),tx=db.transaction(PHOTOS,'readwrite');
-  tx.objectStore(PHOTOS).delete(id);
-  return finishTransaction(db,tx,()=>undefined);
+  const db=await openDB();
+  try{
+    const tx=db.transaction(PHOTOS,'readwrite');
+    tx.objectStore(PHOTOS).delete(id);
+    return finishTransaction(db,tx,()=>undefined);
+  }catch(error){db.close();throw error;}
 });
 /** Return camera originals even when their visible collection record has been removed. */
 export async function listCameraOriginals():Promise<StoredPhoto[]> {
-  const {photos,originals,metadata}=await readStores();
-  const visible=new Map(photos.filter(p=>validCameraCapture(p.cameraCapture)).map(p=>[p.id,p]));
+  const {originals,metadata}=await readStores([CAMERA_ORIGINALS,PHOTO_METADATA]);
   const updates=new Map(metadata.map(p=>[p.id,p]));
   return newestPhotos(originals.filter(p=>hasFile(p.file)&&validCameraCapture(p.cameraCapture)).map(original=>{
-    const current=updates.get(original.id)??visible.get(original.id);
+    const current=updates.get(original.id);
     return withCurrentEngines({...original,...current,file:namedCameraFile(original,current)});
   }));
 };

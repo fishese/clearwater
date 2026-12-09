@@ -41,6 +41,16 @@ it('renders halo strips identically to full buffers in portrait and landscape, i
   expect(out).toEqual(full);
  }
 });
+it('adapts contrast, brightness, clarity, and sharpness to scene histogram',()=>{
+ const makeRamp=(lo:number,hi:number)=>{const p=new Uint8ClampedArray(256*4);for(let i=0;i<256;i++){const v=Math.round(lo+(hi-lo)*(i/255));p.set([v,v,v,255],i*4);}return p;};
+ const dark=makeRamp(10,110),hazy=makeRamp(85,165),wide=makeRamp(15,240),bright=makeRamp(175,235);
+ const darkSug=suggestEnhancement(dark),hazySug=suggestEnhancement(hazy),wideSug=suggestEnhancement(wide),brightSug=suggestEnhancement(bright);
+ expect(darkSug.brightness).toBeGreaterThan(0);
+ expect(brightSug.brightness).toBeLessThan(0);
+ expect(hazySug.contrast).toBeGreaterThan(wideSug.contrast);
+ expect(darkSug.clarity).toBeLessThan(hazySug.clarity);
+ expect(darkSug.sharpness).toBeLessThan(hazySug.sharpness);
+});
 it('scales neighbourhoods with export resolution rather than export strip height',()=>{
  expect(enhancementRadii(4000,256,4000,6000)).toEqual(enhancementRadii(4000,6000));
  const full=enhancementRadii(4000,6000),preview=enhancementRadii(800,1200,4000,6000);expect(Math.abs(preview.clarity-full.clarity/5)).toBeLessThanOrEqual(.5);

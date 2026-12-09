@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
-import { Circle, SwitchCamera, Square, X, Pipette, RotateCcw, Check, Mic, MicOff, ZoomIn, Camera as CameraIcon, SlidersHorizontal, Sparkles, LoaderCircle } from 'lucide-react';
+import { Circle, SwitchCamera, Square, X, Pipette, RotateCcw, Check, Mic, MicOff, ZoomIn, Camera as CameraIcon, SlidersHorizontal, Sparkles, LoaderCircle, ChevronDown } from 'lucide-react';
 import { makeCameraRecipe, pickCameraNeutral, cameraFramePoint, chooseCameraVideoMimeType, cameraRecordingLimitReached, cameraRecordingUiProgress, cameraRecordingTracks, stopStreamTracks } from './core/camera-capture';
 import {captureFilename} from './core/capture-filename';
 import { createCameraPreview } from './core/camera-preview';
@@ -146,6 +146,8 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
   const [cameraHints, setCameraHints] = useState<Hints>(() => ({ ...DEFAULT_HINTS }));
   const cameraHintsRef = useRef<Hints>(cameraHints);
   const [depthChooserOpen, setDepthChooserOpen] = useState(false);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const discardCancelRef = useRef<HTMLButtonElement>(null);
   const [recipe, setRecipe] = useState<Recipe | null>(null);
   const [recording, setRecording] = useState(false);
   const [recordingElapsed, setRecordingElapsed] = useState(0);
@@ -233,39 +235,52 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
     previewCaptureStreamRef.current = null;
   }, []);
 
-  const stopRecording = useCallback((discard: boolean) => {
+  const stopRecording = useCallback((discard: boolean): Promise<void> => {
     if (discard) discardRecordingRef.current = true;
     if (nativeSessionActiveRef.current && (nativeRecordingRef.current || startingRecordingRef.current)) {
-      void nativeCamera.stopRecording({ discard }).catch(() => {
+      return nativeCamera.stopRecording({ discard }).catch(() => {
         if (aliveRef.current) setError('Could not stop recording.');
       });
-      return;
     }
     const recorder = recorderRef.current;
     if (!recorder) {
       stopPreviewCapture();
       stopAudio();
-      return;
+      return Promise.resolve();
     }
     if (recorder.state !== 'inactive') {
       try { recorder.stop(); } catch { /* The browser may have ended it already. */ }
     }
+    return Promise.resolve();
   }, [stopAudio, stopPreviewCapture]);
 
   const closeCamera = useCallback(() => {
-    recordRequestRef.current++;
     if (recording) {
-      if (!window.confirm(t('Discard this recording?'))) return;
-      stopRecording(true);
+      setDiscardConfirmOpen(true);
+      return;
     }
+    recordRequestRef.current++;
     onClose();
-  }, [onClose, recording, stopRecording]);
+  }, [onClose, recording]);
+
+  const cancelDiscardRecording = useCallback(() => {
+    setDiscardConfirmOpen(false);
+    closeButtonRef.current?.focus();
+  }, []);
+
+  const confirmDiscardRecording = useCallback(() => {
+    setDiscardConfirmOpen(false);
+    recordRequestRef.current++;
+    void stopRecording(true);
+    onClose();
+  }, [onClose, stopRecording]);
 
   const requestClose = useCallback(() => {
+    if (discardConfirmOpen) { cancelDiscardRecording(); return; }
     if (depthChooserOpen) { setDepthChooserOpen(false); depthButtonRef.current?.focus(); return; }
     if (zoomChooserOpen) { setZoomChooserOpen(false); zoomButtonRef.current?.focus(); return; }
     closeCamera();
-  }, [depthChooserOpen, zoomChooserOpen, closeCamera]);
+  }, [discardConfirmOpen, cancelDiscardRecording, depthChooserOpen, zoomChooserOpen, closeCamera]);
 
   useImperativeHandle(ref, () => ({ requestClose }), [requestClose]);
 
@@ -381,8 +396,8 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
                 if (!aliveRef.current || generation !== generationRef.current || lensEpoch !== nativeLensEpochRef.current || lensSwitchPendingRef.current) return;
                 const context = sourceCanvas.getContext('2d', { willReadFrequently: true });
                 if (!context) return;
-                sourceCanvas.width = frame.width;
-                sourceCanvas.height = frame.height;
+                if (sourceCanvas.width !== frame.width) sourceCanvas.width = frame.width;
+                if (sourceCanvas.height !== frame.height) sourceCanvas.height = frame.height;
                 context.drawImage(bitmap, 0, 0, frame.width, frame.height);
                 cameraAiAnalyzeRef.current(sourceCanvas);
                 if (!whiteBalanceLocked.current) {
@@ -557,7 +572,7 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
       aliveRef.current = false;
       recordRequestRef.current++;
       discardRecordingRef.current = true;
-      stopRecording(true);
+      void stopRecording(true);
       stopAudio();
       releaseCamera();
       document.documentElement.classList.remove('native-camera');
@@ -589,6 +604,7 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
       if(recoverableNativeErrorRef.current){recoverableNativeErrorRef.current=false;setNativeInterrupted(false);setError('');setStarting(false);setReady(true);}
     }));
     attach(nativeCamera.addListener('recordingFinished', result => {
+      if (!aliveRef.current) return;
       nativeRecordingRef.current = false;
       recordingRef.current = false;
       setRecording(false);
@@ -605,7 +621,7 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
           : readNativeCameraCapture(capture).then(file=>saveCaptureRef.current(file,frozen,{enhancedVideo:true,capturedAt,...(isAndroid()?{nativeCaptureUri:capture.uri}:{})}));
         void save.then(saved=>{
           if(capture.iosCaptureId||saved?.collection||saved?.device)return nativeCamera.releaseCapture({uri:capture.uri}).catch(()=>{});
-        }).catch(() => setError('Could not save video capture.'));
+        }).catch(() => { if (aliveRef.current) setError('Could not save video capture.'); });
     }));
     attach(nativeCamera.addListener('cameraError', event => {
       if (!aliveRef.current) return;
@@ -644,9 +660,7 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
   useEffect(() => {
     const endForBackground = () => {
       recordRequestRef.current++;
-      stopRecording(false);
-      stopAudio();
-      releaseCamera();
+      void stopRecording(false).finally(() => { stopAudio(); void releaseCamera(); });
     };
     const onVisibilityChange = () => { if (document.visibilityState === 'hidden') endForBackground(); else if (aliveRef.current && !cameraStreamRef.current) void startCameraRef.current(facingRef.current); };
     const resumeAfterBackground = () => { if (aliveRef.current && !cameraStreamRef.current && document.visibilityState === 'visible') void startCameraRef.current(facingRef.current); };
@@ -670,6 +684,14 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
     document.addEventListener('pointerdown', closeOutside);
     return () => document.removeEventListener('pointerdown', closeOutside);
   }, [zoomChooserOpen, depthChooserOpen]);
+  useEffect(() => {
+    if (discardConfirmOpen) discardCancelRef.current?.focus();
+  }, [discardConfirmOpen]);
+
+  useEffect(() => {
+    if (!recording) setDiscardConfirmOpen(false);
+  }, [recording]);
+
   useEffect(() => () => {
     if (longPressTimerRef.current !== null) window.clearTimeout(longPressTimerRef.current);
   }, []);
@@ -705,7 +727,9 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
     // Fixed-size, event-driven crop: no full-frame readback or extra animation loop.
     const size=Math.min(36,source.width,source.height);
     ctx.imageSmoothingEnabled=false;ctx.fillStyle='#091215';ctx.fillRect(0,0,112,112);
-    ctx.drawImage(source,x-size/2,y-size/2,size,size,0,0,112,112);
+    const sx = Math.max(0, Math.min(source.width - size, x - size / 2));
+    const sy = Math.max(0, Math.min(source.height - size, y - size / 2));
+    ctx.drawImage(source, sx, sy, size, size, 0, 0, 112, 112);
     setLoupeVisible(true);
   }
   function pickBalance(event:React.PointerEvent<HTMLCanvasElement>){
@@ -1069,11 +1093,11 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
         recordingBytesRef.current += event.data.size;
         const progress = cameraRecordingUiProgress(performance.now() - recordingStartedRef.current, recordingBytesRef.current, recordingBudget.maxBytes);
         setRecordingBytePercent(progress.bytePercent);
-        if (cameraRecordingLimitReached(performance.now() - recordingStartedRef.current, recordingBytesRef.current, recordingBudget)) stopRecording(false);
+        if (cameraRecordingLimitReached(performance.now() - recordingStartedRef.current, recordingBytesRef.current, recordingBudget)) void stopRecording(false);
       };
       recorder.onerror = () => {
         setError('Could not start recording.');
-        stopRecording(true);
+        void stopRecording(true);
       };
       recorder.onstop = () => {
         const discard = discardRecordingRef.current;
@@ -1114,7 +1138,7 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
     } finally { startingRecordingRef.current = false; if (aliveRef.current) setRecordPending(false); }
   }, [microphoneEnabled, qualityProfile, recordingBudget, saveCapture, recording, stopAudio, stopPreviewCapture, stopRecording, strength, videoMimeType, cameraAi.enabled, cameraAi.matrix]);
 
-  const stopFromUser = useCallback(() => stopRecording(false), [stopRecording]);
+  const stopFromUser = useCallback(() => { void stopRecording(false); }, [stopRecording]);
   const flipCamera = useCallback(() => {
     if (recording || starting || lensSwitchPendingRef.current) return;
     const next = facing === 'environment' ? 'user' : 'environment';
@@ -1222,7 +1246,7 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
             if (suppressZoomClickRef.current) { suppressZoomClickRef.current = false; return; }
             cycleCameraZoom();
           }}
-        ><ZoomIn size={20}/><span>{zoomLabel}</span></button> : <button type="button" ref={zoomButtonRef} className={`camera-zoom-button ${zoomChooserOpen ? 'active' : ''}`} aria-label={t(nativeActive ? 'Choose camera lens' : 'Choose rear camera')} aria-expanded={zoomChooserOpen} aria-controls="camera-zoom-chooser" disabled={!ready || recording || starting || recordPending} onClick={() => setZoomChooserOpen(v => !v)}><CameraIcon size={20}/><span>{t('Camera')}</span></button>}
+        ><ZoomIn size={20}/><span>{zoomLabel}</span><ChevronDown size={13} aria-hidden="true"/></button> : <button type="button" ref={zoomButtonRef} className={`camera-zoom-button ${zoomChooserOpen ? 'active' : ''}`} aria-label={t(nativeActive ? 'Choose camera lens' : 'Choose rear camera')} aria-expanded={zoomChooserOpen} aria-controls="camera-zoom-chooser" disabled={!ready || recording || starting || recordPending} onClick={() => setZoomChooserOpen(v => !v)}><CameraIcon size={20}/><span>{t('Camera')}</span><ChevronDown size={13} aria-hidden="true"/></button>}
         {zoomChooserOpen && <div id="camera-zoom-chooser" ref={zoomChooserRef} className="camera-zoom-chooser" role="group" aria-label={t('Camera controls')}>
           {canAdjustZoom && controlZoomRange && <label className="camera-zoom-slider">{t('Zoom')} <output>{zoomLabel}</output>
             <input type="range" min={controlZoomRange.min} max={controlZoomRange.max} step={controlZoomRange.step && controlZoomRange.step > 0 ? controlZoomRange.step : 'any'} value={nativeActive && autoLens && autoZoomRange ? displayedZoom : zoom} disabled={nativeInterrupted||recording || recordPending} aria-label={t('Zoom')} onChange={event => void applyCameraZoom(Number(event.target.value))}/>
@@ -1266,12 +1290,27 @@ export const Camera = forwardRef<CameraHandle, CameraProps>(function Camera({ on
     {ready && !nativeActive && typeof previewCanvasRef.current?.captureStream !== 'function' && <p className="camera-error" role="status">{t('Enhanced video recording is unavailable on this device. Photos still work.')}</p>}
     {!nativeActive && !videoMimeType && <p className="camera-error" role="status">{t('MP4 recording is unavailable on this device. Photos still work.')}</p>}
     <footer className="camera-actions">
-      <button type="button" className="camera-control camera-flip" disabled={!ready || recording || starting || recordPending || lensSwitchPending || photoPending || savePending} aria-label={t('Flip camera')} title={t('Flip camera')} onClick={() => { setSelectedDeviceId(''); flipCamera(); }}><SwitchCamera size={30}/></button>
+      <button type="button" className="camera-control camera-flip" disabled={!ready || recording || starting || recordPending || lensSwitchPending || photoPending || savePending} aria-label={t('Flip camera')} title={t('Flip camera')} onClick={flipCamera}><SwitchCamera size={30}/></button>
       <button type="button" className="camera-photo" aria-label={t('Take photo')} title={t('Take photo')} disabled={!ready || recording || starting || recordPending || lensSwitchPending || photoPending || savePending} onClick={() => void capturePhoto()}><span aria-hidden="true"/></button>
       {recording
         ? <button type="button" className="camera-record recording" aria-label={t('Stop recording')} title={t('Stop recording')} onClick={stopFromUser}><Square size={25} fill="currentColor"/></button>
         : <button type="button" className="camera-record" aria-label={t('Record video')} title={t('Record video')} disabled={!ready || starting || recordPending || lensSwitchPending || photoPending || savePending || (!nativeActive && (!videoMimeType || typeof previewCanvasRef.current?.captureStream !== 'function' || (microphoneEnabled && !audioVideoMimeType)))} onClick={() => void startRecording()}><Circle size={30} fill="currentColor"/></button>}
     </footer>
+    {discardConfirmOpen && <div className="modal-shade"><div className="export-dialog clear-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-discard-title" onKeyDown={event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelDiscardRecording(); return; }
+      if (event.key !== 'Tab') return;
+      const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)'));
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }}>
+      <h2 id="camera-discard-title">{t('Discard this recording?')}</h2>
+      <div className="clear-actions">
+        <button ref={discardCancelRef} type="button" className="button secondary" onClick={cancelDiscardRecording}>{t('Cancel')}</button>
+        <button type="button" className="button primary" onClick={confirmDiscardRecording}>{t('Discard')}</button>
+      </div>
+    </div></div>}
   </div>;
 });
 

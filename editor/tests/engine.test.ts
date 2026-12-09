@@ -74,6 +74,13 @@ describe('render and recipe integrity',()=>{
     expect(()=>parseRecipe({...r,strength:Infinity})).toThrow();expect(()=>parseRecipe({...r,version:2})).toThrow();
     expect(()=>parseRecipe({...r,manual:{...r.manual,exposure:300}})).toThrow();expect(()=>parseRecipe(null)).toThrow();
   });
+  it('rejects falsy invalid videoCorrection and customModel values',()=>{
+    const r=makeRecipe(stats(30,100,150));
+    for(const bad of [null,false,0,'',[]]){
+      expect(()=>parseRecipe({...r,videoCorrection:bad})).toThrow('Invalid video correction settings.');
+      expect(()=>parseRecipe({...r,customModel:bad})).toThrow('Invalid custom model settings.');
+    }
+  });
   it('keeps the original gain-limited baseline available',()=>{
     const s=suggest(stats(2,136,178),DEFAULT_HINTS,'baseline');expect(s.gains[0]).toBe(2);expect(s.gains[1]).toBeCloseTo(128/136);expect(s.gains[2]).toBe(.8);
   });
