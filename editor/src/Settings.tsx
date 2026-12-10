@@ -42,7 +42,7 @@ export default function Settings({onClose,parentAbout,onRestoreCamera,onRestoreI
    {capabilities.nativeCamera&&<><label className="settings-check"><input type="checkbox" checked={iosCameraSettings.microphoneEnabled} onChange={event=>setIOSMicrophoneEnabled(event.target.checked)}/><span>{t('Microphone on by default')}</span></label><label className="settings-check"><input type="checkbox" checked={iosCameraSettings.saveEnhancedPhotos} onChange={event=>setIOSSaveEnhancedPhotos(event.target.checked)}/><span>{t('Also save enhanced photos and videos to Photos')}</span></label><p>{t('Private camera captures stay inside ClearWater. Photos receives a separate copy only when you save one there. Clear collection hides captures; restore them in Settings or permanently delete their private files.')}</p></>}
   </section>}
   <section><h2>{t('Offline models')}</h2>
-   {capabilities.bundledModels?<p>{t(capabilities.platform==='android'?'The Android app includes all supplied models. No model download is needed.':'The native app includes bundled models. No model download is needed.')}</p>:<>
+   {capabilities.bundledModels?<p>{t(capabilities.desktopShell?'The desktop app includes all supplied models. No model download is needed.':capabilities.platform==='android'?'The Android app includes all supplied models. No model download is needed.':'The native app includes bundled models. No model download is needed.')}</p>:<>
     <label className="settings-check"><input type="checkbox" checked={settings.automatic} onChange={event=>setAutomaticOfflineModels(event.target.checked)}/><span>{t('Auto-download when installed')}</span></label>
     <p>{t('Downloads selected models when opened from your Home Screen or installed app. Keep the app open until ready. Mobile data may be used.')}</p>
     <div className="offline-model-choices">{models.map(([id,label,size])=><label className="settings-check" key={id}><input type="checkbox" aria-label={label} checked={settings.models.includes(id)} onChange={event=>setSelectedOfflineModels(event.target.checked?[...settings.models,id]:settings.models.filter(model=>model!==id))}/><span>{label}</span><small>{size}</small></label>)}</div>
@@ -50,7 +50,7 @@ export default function Settings({onClose,parentAbout,onRestoreCamera,onRestoreI
     <OfflineModels/>
    </>}
   </section>
-  {capabilities.platform==='web'&&<section><h2>{t('Install')}</h2><div className="settings-install">
+  {capabilities.platform==='web'&&!capabilities.desktopShell&&<section><h2>{t('Install')}</h2><div className="settings-install">
    {installState!=='installed'&&<button className="button primary" type="button" onClick={installWebApp}>{t('Install web app')}</button>}
    <a className="button secondary" href="https://github.com/fishese/clearwater/releases/latest/download/clearwater-release.apk">{t('Install Android (APK)')}</a>
    {iosDownload?<a className="button secondary" href={iosDownload}>{t('Unsigned sideload IPA')}</a>:<span className="about-ios" aria-disabled="true">{t('Unsigned sideload IPA')} · {t('Not published yet')}</span>}

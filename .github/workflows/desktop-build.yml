@@ -1,0 +1,109 @@
+name: Desktop builds (Windows & macOS)
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    name: Build Windows x64 installer & portable
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            editor/package-lock.json
+            desktop/package-lock.json
+      - name: Install editor dependencies
+        working-directory: editor
+        run: npm ci
+      - name: Run editor unit tests
+        working-directory: editor
+        run: npm test
+      - name: Build production editor bundle
+        working-directory: editor
+        run: npm run build
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Run desktop unit tests
+        working-directory: desktop
+        run: npm test
+      - name: Build Windows NSIS installer and portable executable
+        working-directory: desktop
+        run: npm run build:win
+      - name: Generate SHA-256 checksums
+        working-directory: desktop/dist
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -File | Where-Object { $_.Name -like 'ClearWater-*-x64.exe' }
+          if (-not $files) { throw 'No Windows x64 executables found.' }
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $f.FullName).Hash.ToLowerInvariant()
+            "$hash  $($f.Name)"
+          }
+          $lines | Set-Content -Encoding ascii ClearWater-Desktop-Windows-sha256.txt
+          Get-Content ClearWater-Desktop-Windows-sha256.txt
+      - name: Upload Windows desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClearWater-Desktop-Windows-x64-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            desktop/dist/ClearWater-Setup-*-x64.exe
+            desktop/dist/ClearWater-Portable-*-x64.exe
+            desktop/dist/ClearWater-Desktop-Windows-sha256.txt
+
+  macos-arm64:
+    name: Build macOS Apple Silicon DMG (unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            editor/package-lock.json
+            desktop/package-lock.json
+      - name: Install editor dependencies
+        working-directory: editor
+        run: npm ci
+      - name: Build production editor bundle
+        working-directory: editor
+        run: npm run build
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Run desktop unit tests
+        working-directory: desktop
+        run: npm test
+      - name: Build unsigned macOS arm64 DMG
+        working-directory: desktop
+        run: npm run build:mac
+      - name: Generate SHA-256 checksums
+        working-directory: desktop/dist
+        run: |
+          set -euo pipefail
+          shasum -a 256 ClearWater-*-arm64.dmg > ClearWater-Desktop-macOS-sha256.txt
+          cat ClearWater-Desktop-macOS-sha256.txt
+      - name: Upload macOS desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClearWater-Desktop-macOS-arm64-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            desktop/dist/ClearWater-*-arm64.dmg
+            desktop/dist/ClearWater-Desktop-macOS-sha256.txt

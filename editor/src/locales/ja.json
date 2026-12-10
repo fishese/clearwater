@@ -560,6 +560,7 @@
   "Downloads selected models when opened from your Home Screen or installed app. Keep the app open until ready. Mobile data may be used.": "ホーム画面やインストール済みアプリから開くと、選んだモデルをダウンロードします。完了まで開いたままにしてください。モバイル通信を使う場合があります。",
   "Selected models share about 15 MB of processing runtimes. Unchecking removes that cached model; using it in the editor can download it again. Your photos and edits are kept.": "選んだモデルは約 15 MB の処理用ファイルを共有します。チェックを外すと、そのモデルのキャッシュを削除します。編集時に使うと再ダウンロードできます。写真と編集内容は保持します。",
   "The Android app includes all supplied models. No model download is needed.": "Android アプリにはすべての付属モデルが含まれます。ダウンロードは不要です。",
+  "The desktop app includes all supplied models. No model download is needed.": "デスクトップアプリにはすべての付属モデルが含まれます。ダウンロードは不要です。",
   "No models selected.": "モデルが選択されていません。",
   "Saved edits & models": "編集内容とモデルの保存",
   "Each collection item keeps its own edits and engine choice. Custom ONNX files and settings are remembered on this device; use Forget saved model under Correction Engine to remove them.": "ライブラリの各項目に編集内容とエンジンの選択を保持します。独自 ONNX ファイルと設定はこの端末に保存します。削除するには補正エンジンの「保存済みモデルを削除」を使ってください。",
@@ -928,5 +929,5 @@
   "Original": "元の比率",
   "Aspect ratio": "縦横比",
   "Your video is ready. Choose a location to save it, or discard the export.": "動画の準備ができました。保存先を選ぶか、書き出しを破棄してください。",
-  "On Windows, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths.": "Windowsでは「動画を開く…」で最大1 GiB、15分の動画を読み込めます。以下の制限はその他の読み込み・共有方法に適用されます。"
+  "On desktop, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths.": "デスクトップでは「動画を開く…」で最大1 GiB、15分の動画を読み込めます。以下の制限はその他の読み込み・共有方法に適用されます。"
 }

@@ -560,6 +560,7 @@
   "Downloads selected models when opened from your Home Screen or installed app. Keep the app open until ready. Mobile data may be used.": "從主畫面或已安裝的程式開啟時，會下載所選模型。請保持開啟直至完成；可能使用流動數據。",
   "Selected models share about 15 MB of processing runtimes. Unchecking removes that cached model; using it in the editor can download it again. Your photos and edits are kept.": "所選模型共用約 15 MB 的處理元件。取消勾選會移除該模型的快取；在編輯器使用時可再次下載。相片及編輯設定會保留。",
   "The Android app includes all supplied models. No model download is needed.": "Android 版已包含所有附設模型，毋須下載。",
+  "The desktop app includes all supplied models. No model download is needed.": "桌面版已包含所有附設模型，毋須下載。",
   "No models selected.": "未選取模型。",
   "Saved edits & models": "已儲存的編輯及模型",
   "Each collection item keeps its own edits and engine choice. Custom ONNX files and settings are remembered on this device; use Forget saved model under Correction Engine to remove them.": "相片庫中每個項目會保留自己的編輯及引擎選擇。自訂 ONNX 檔案和設定會儲存在此裝置；可在修復引擎中使用「移除已儲存模型」移除。",
@@ -928,5 +929,5 @@
   "Original": "原比例",
   "Aspect ratio": "長寬比",
   "Your video is ready. Choose a location to save it, or discard the export.": "影片已準備就緒。請選擇儲存位置，或捨棄輸出檔案。",
-  "On Windows, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths.": "在 Windows 上，「開啟影片…」支援最多 1 GiB 及 15 分鐘的影片。以下限制適用於其他匯入和分享方式。"
+  "On desktop, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths.": "在桌面版上，「開啟影片…」支援最多 1 GiB 及 15 分鐘的影片。以下限制適用於其他匯入和分享方式。"
 }

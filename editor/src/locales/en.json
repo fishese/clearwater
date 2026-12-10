@@ -560,6 +560,7 @@
   "Downloads selected models when opened from your Home Screen or installed app. Keep the app open until ready. Mobile data may be used.": "Downloads selected models when opened from your Home Screen or installed app. Keep the app open until ready. Mobile data may be used.",
   "Selected models share about 15 MB of processing runtimes. Unchecking removes that cached model; using it in the editor can download it again. Your photos and edits are kept.": "Selected models share about 15 MB of processing runtimes. Unchecking removes that cached model; using it in the editor can download it again. Your photos and edits are kept.",
   "The Android app includes all supplied models. No model download is needed.": "The Android app includes all supplied models. No model download is needed.",
+  "The desktop app includes all supplied models. No model download is needed.": "The desktop app includes all supplied models. No model download is needed.",
   "No models selected.": "No models selected.",
   "Saved edits & models": "Saved edits & models",
   "Each collection item keeps its own edits and engine choice. Custom ONNX files and settings are remembered on this device; use Forget saved model under Correction Engine to remove them.": "Each collection item keeps its own edits and engine choice. Custom ONNX files and settings are remembered on this device; use Forget saved model under Correction engine to remove them.",
@@ -928,5 +929,5 @@
   "Original": "Original",
   "Aspect ratio": "Aspect ratio",
   "Your video is ready. Choose a location to save it, or discard the export.": "Your video is ready. Choose a location to save it, or discard the export.",
-  "On Windows, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths.": "On Windows, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths."
+  "On desktop, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths.": "On desktop, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths."
 }

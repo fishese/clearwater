@@ -1,14 +1,88 @@
 {
-  "name": "clearwater-desktop-feasibility",
-  "version": "0.0.0",
+  "name": "clearwater-desktop",
+  "productName": "ClearWater",
+  "version": "1.0.17",
+  "description": "ClearWater underwater photo and video editor",
+  "author": "fishese",
   "private": true,
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
     "test": "node --test *.test.cjs",
-    "smoke": "node smoke.mjs"
+    "smoke": "node smoke.mjs",
+    "pack:win": "electron-builder --win --dir",
+    "build:win": "electron-builder --win",
+    "build:mac": "electron-builder --mac"
   },
   "devDependencies": {
-    "electron": "45.3.2"
+    "electron": "45.3.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.fishese.clearwater.desktop",
+    "productName": "ClearWater",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "shell.cjs",
+      "io.cjs",
+      "ipc.cjs",
+      "video-library.cjs",
+      "build/icon.*",
+      {
+        "from": "../editor/dist",
+        "to": "editor-dist",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "asarUnpack": [
+      "build/icon.*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "ClearWater-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "ClearWater-Portable-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.photography",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "identity": null,
+      "artifactName": "ClearWater-${version}-${arch}.${ext}"
+    }
   }
 }

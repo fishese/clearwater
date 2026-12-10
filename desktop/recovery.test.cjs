@@ -25,21 +25,20 @@ async function ready(io) {
 }
 const fault = code => Object.assign(Error('Synthetic filesystem fault'), {code});
 
-for (const code of ['ENOSPC', 'ENODEV', 'EOPNOTSUPP']) {
+for (const code of ['ENOSPC', 'ENODEV']) {
   test(`Save As ${code} preserves finalized output for a new destination and cleans staging`, async t => {
     const {base, io} = await setup(t);
     const out = await ready(io);
     const temporary = io.resultPath(out.token);
     const destination = path.join(base, 'failed.mp4');
-    const operation = code === 'EOPNOTSUPP' ? 'link' : 'copyFile';
-    const original = fs[operation];
-    const mock = t.mock.method(fs, operation, async (...args) => {
-      if (operation === 'copyFile') await fs.writeFile(args[1], 'incomplete');
+    const original = fs.copyFile;
+    const mock = t.mock.method(fs, 'copyFile', async (...args) => {
+      await fs.writeFile(args[1], 'incomplete');
       throw fault(code);
     });
     await assert.rejects(io.saveOutput({...out, destination}), {code});
     mock.mock.restore();
-    assert.equal(fs[operation], original);
+    assert.equal(fs.copyFile, original);
     await assert.rejects(fs.stat(destination), {code:'ENOENT'});
     assert.equal(await fs.readFile(temporary, 'utf8'), 'complete video');
     assert.deepEqual((await fs.readdir(base)).filter(name => name.startsWith('.clearwater-export-')), []);
@@ -47,6 +46,30 @@ for (const code of ['ENOSPC', 'ENODEV', 'EOPNOTSUPP']) {
     assert.equal(await fs.readFile(path.join(base, 'retry.mp4'), 'utf8'), 'complete video');
   });
 }
+
+test('Save As falls back to exclusive-create copy when hard links are unsupported (e.g. exFAT/SD cards)', async t => {
+  const {base, io} = await setup(t);
+  const out = await ready(io);
+  const destination = path.join(base, 'exfat-saved.mp4');
+  const mock = t.mock.method(fs, 'link', async () => { throw fault('EOPNOTSUPP'); });
+  assert.deepEqual(await io.saveOutput({...out, destination}), {status:'saved', name:'exfat-saved.mp4'});
+  mock.mock.restore();
+  assert.equal(await fs.readFile(destination, 'utf8'), 'complete video');
+  assert.deepEqual((await fs.readdir(base)).filter(name => name.startsWith('.clearwater-export-')), []);
+});
+
+test('Save As non-hardlink fallback still refuses to overwrite a concurrent collision', async t => {
+  const {base, io} = await setup(t);
+  const out = await ready(io);
+  const destination = path.join(base, 'collision.mp4');
+  const mock = t.mock.method(fs, 'link', async (_staged, target) => {
+    await fs.writeFile(target, 'existing-concurrent', {flag:'wx'});
+    throw fault('EOPNOTSUPP');
+  });
+  await assert.rejects(io.saveOutput({...out, destination}), {code:'EEXIST'});
+  mock.mock.restore();
+  assert.equal(await fs.readFile(destination, 'utf8'), 'existing-concurrent');
+});
 
 test('cancel during destination copy publishes nothing and leaves a retryable result', async t => {
   const {base, io} = await setup(t);

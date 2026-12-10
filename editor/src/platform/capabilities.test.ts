@@ -23,4 +23,7 @@ describe('platform capabilities',()=>{
   expect(getPlatformCapabilities()).toMatchObject({videoEditing:true,videoExport:false,nativeMediaSave:true});
   vi.unstubAllGlobals();
  });
+ it('treats the Electron desktop shell as a bundled native shell without web updates or camera',()=>{
+  expect(platformCapabilities('web',false,false,false,true)).toMatchObject({platform:'web',nativeShell:true,desktopShell:true,nativeCamera:false,webStreamCamera:false,webServiceWorkerUpdates:false,bundledModels:true});
+ });
 });

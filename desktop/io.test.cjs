@@ -94,3 +94,18 @@ test('closing production desktop I/O removes unfinished and unsaved exports',asy
   }finally{await io.close();}
   assert.deepEqual(await fs.readdir(base),[]);
 });
+
+test('startup stale temp sweep removes abandoned crash-remnant directories without touching user files',async t=>{
+  const base=await fs.mkdtemp(path.join(os.tmpdir(),'clearwater-stale-test-'));
+  t.after(()=>fs.rm(base,{recursive:true,force:true}));
+  const staleDir=path.join(base,'clearwater-desktop-crashed123');
+  await fs.mkdir(staleDir);
+  await fs.writeFile(path.join(staleDir,'abandoned.partial'),'partial');
+  await fs.writeFile(path.join(staleDir,'unsaved.mp4'),'mp4');
+  await fs.writeFile(path.join(base,'keep.txt'),'keep');
+  const io=await createFileIO({tempRoot:base,retainFinalized:false,cleanupStale:true});
+  try{
+    await assert.rejects(fs.stat(staleDir),{code:'ENOENT'});
+    assert.equal(await fs.readFile(path.join(base,'keep.txt'),'utf8'),'keep');
+  }finally{await io.close();}
+});

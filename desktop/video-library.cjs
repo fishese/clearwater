@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const {constants} = require('node:fs');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
-const {fingerprintOriginal, originalStatus, allowed, MAX_SOURCE_BYTES, MAX_WINDOWS_LINKED_SOURCE_BYTES} = require('./io.cjs');
+const {fingerprintOriginal, originalStatus, allowed, MAX_WINDOWS_LINKED_SOURCE_BYTES} = require('./io.cjs');
 
 const VERSION = 1;
 const MAX_VIDEOS = 100;
@@ -10,8 +10,7 @@ const MAX_EDIT_BYTES = 64 * 1024;
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const VIDEO_EXTENSION = /\.(mp4|mov)$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const windowsLinkedLimits = process.platform === 'win32';
-const MAX_LINKED_SOURCE_BYTES = windowsLinkedLimits ? MAX_WINDOWS_LINKED_SOURCE_BYTES : MAX_SOURCE_BYTES;
+const MAX_LINKED_SOURCE_BYTES = MAX_WINDOWS_LINKED_SOURCE_BYTES;
 
 function validateRecipe(value) {
   if (!value || Object.getPrototypeOf(value) !== Object.prototype) throw Error('Invalid video recipe.');
@@ -152,7 +151,7 @@ async function createVideoLibrary({profileRoot, files, isCancelled = () => false
       const entry = get(id);
       try {
         const source = await files.openSource(entry.file, entry.identity, entry.name, MAX_LINKED_SOURCE_BYTES);
-        return {status:'ready', source:windowsLinkedLimits ? {...source, windowsLinkedLimits} : source};
+        return {status:'ready', source:{...source, windowsLinkedLimits:true}};
       } catch (error) {
         const status = await originalStatus(entry.file, entry.identity);
         if (status !== 'ready') return {status};

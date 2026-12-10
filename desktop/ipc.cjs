@@ -40,10 +40,10 @@ function fileError(error) {
   }
 }
 
-async function installFileIO({ipcMain, dialog, window, tempRoot, profileRoot = tempRoot}) {
-  const harness = await createFileIO({tempRoot});
-  const editor = await createFileIO({tempRoot, retainFinalized:false}).catch(async error => {
-    await harness.close();
+async function installFileIO({ipcMain, dialog, window, tempRoot, profileRoot = tempRoot, enableHarness = true, cleanupStale = false}) {
+  const harness = enableHarness ? await createFileIO({tempRoot}) : null;
+  const editor = await createFileIO({tempRoot, retainFinalized:false, cleanupStale}).catch(async error => {
+    await harness?.close();
     throw error;
   });
   const contents = window.webContents;
@@ -52,7 +52,7 @@ async function installFileIO({ipcMain, dialog, window, tempRoot, profileRoot = t
   let closing;
   const cleanups = new Map();
   const library = await createVideoLibrary({profileRoot, files:editor, isCancelled:() => !!closing}).catch(async error => {
-    await Promise.all([harness.close(), editor.close()]);
+    await Promise.all([harness?.close(), editor.close()]);
     throw error;
   });
 
@@ -61,7 +61,7 @@ async function installFileIO({ipcMain, dialog, window, tempRoot, profileRoot = t
     if (!isAppUrl(event.senderFrame.url)) return null;
     const url = new URL(event.senderFrame.url);
     if (url.pathname === '/') return editor;
-    if (url.pathname === '/desktop-feasibility.html') return harness;
+    if (enableHarness && url.pathname === '/desktop-feasibility.html') return harness;
     return null;
   }
 
@@ -151,7 +151,7 @@ async function installFileIO({ipcMain, dialog, window, tempRoot, profileRoot = t
   function close() {
     if (!closing) {
       ipcMain.removeHandler(CHANNEL);
-      closing = tail.then(() => Promise.all([harness.close(), editor.close()]));
+      closing = tail.then(() => Promise.all([harness?.close(), editor.close()]));
     }
     return closing;
   }
