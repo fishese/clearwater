@@ -926,5 +926,7 @@
   "Exported with metadata notes": "已輸出（附中繼資料提示）",
   "Free": "自由",
   "Original": "原比例",
-  "Aspect ratio": "長寬比"
+  "Aspect ratio": "長寬比",
+  "Your video is ready. Choose a location to save it, or discard the export.": "影片已準備就緒。請選擇儲存位置，或捨棄輸出檔案。",
+  "On Windows, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths.": "在 Windows 上，「開啟影片…」支援最多 1 GiB 及 15 分鐘的影片。以下限制適用於其他匯入和分享方式。"
 }

@@ -926,5 +926,7 @@
   "Exported with metadata notes": "Exported with metadata notes",
   "Free": "Free",
   "Original": "Original",
-  "Aspect ratio": "Aspect ratio"
+  "Aspect ratio": "Aspect ratio",
+  "Your video is ready. Choose a location to save it, or discard the export.": "Your video is ready. Choose a location to save it, or discard the export.",
+  "On Windows, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths.": "On Windows, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths."
 }

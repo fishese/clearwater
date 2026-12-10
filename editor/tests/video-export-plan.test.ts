@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {MAX_SOURCE_VIDEO_OUTPUT_BYTES,MAX_VIDEO_OUTPUT_BYTES,patchMp4CreationDate,readMp4CreationDate,videoExportPlan,videoMetadataTags,type VideoInfo} from '../src/core/media';
+import {assertBlobVideoSource,MAX_SOURCE_VIDEO_OUTPUT_BYTES,MAX_VIDEO_OUTPUT_BYTES,patchMp4CreationDate,readMp4CreationDate,videoExportPlan,videoMetadataTags,type VideoInfo} from '../src/core/media';
 
 const info:VideoInfo={duration:60,codec:'avc',hasAudio:true,outputWidth:1920,outputHeight:1080,frameRate:30,sourceWidth:3840,sourceHeight:2160,sourceFrameRate:60};
 
@@ -33,6 +33,22 @@ describe('video export plans',()=>{
   expect(plan.bitrate).toBe(36_000_000);
   expect(plan.estimatedBytes).toBeGreaterThan(MAX_SOURCE_VIDEO_OUTPUT_BYTES);
   expect(plan.reason).toContain('512 MB');
+ });
+ it('keeps the existing maximum bitrates for a 15-minute Windows linked disk export',()=>{
+  const linked={...info,duration:900,windowsLinkedSource:{size:1024*1024*1024,duration:900}};
+  const compact=videoExportPlan(linked,'compatible','desktop','disk');
+  expect(compact).toMatchObject({width:1920,height:1080,frameRate:30,bitrate:8_000_000,maxOutputBytes:1024*1024*1024,supported:true});
+  const source=videoExportPlan(linked,'source','desktop','disk');
+  expect(source).toMatchObject({width:3840,height:2160,bitrate:36_000_000,maxOutputBytes:5*1024*1024*1024,supported:true});
+  expect(source.frameRate).toBeUndefined();
+  expect(videoExportPlan(linked,'source','desktop','blob').maxOutputBytes).toBe(MAX_SOURCE_VIDEO_OUTPUT_BYTES);
+  expect(videoExportPlan({...info,duration:900},'compatible','desktop','disk').maxOutputBytes).toBe(MAX_VIDEO_OUTPUT_BYTES);
+  expect(videoExportPlan(linked,'source','ios-app','disk').maxOutputBytes).toBe(256*1024*1024);
+ });
+ it('keeps existing input checks for Blob export of a Windows linked video',()=>{
+  expect(()=>assertBlobVideoSource({...info,windowsLinkedSource:{size:512*1024*1024,duration:600}},'desktop')).not.toThrow();
+  expect(()=>assertBlobVideoSource({...info,windowsLinkedSource:{size:512*1024*1024+1,duration:600}},'desktop')).toThrow(/512 MB/);
+  expect(()=>assertBlobVideoSource({...info,windowsLinkedSource:{size:512*1024*1024,duration:600.002}},'desktop')).toThrow(/10:00/);
  });
  it('preserves title, description, comment and date only when metadata retention is enabled',()=>{
   const date=new Date('2025-03-04T05:06:07Z');

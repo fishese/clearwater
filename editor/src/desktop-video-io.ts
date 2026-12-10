@@ -5,7 +5,7 @@ const CHUNK_BYTES=1024*1024;
 const MAX_METADATA_BYTES=64*CHUNK_BYTES;
 const IO_TIMEOUT_MS=60_000;
 
-export interface DesktopVideoSource {token:string;size:number;name:string;lastModified?:number}
+export interface DesktopVideoSource {token:string;size:number;name:string;lastModified?:number;windowsLinkedLimits?:true}
 export interface DesktopVideoOutput {token:string}
 export interface DesktopVideoResult extends DesktopVideoOutput {size:number}
 

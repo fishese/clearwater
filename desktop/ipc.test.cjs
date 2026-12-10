@@ -116,3 +116,60 @@ test('output cleanup proceeds when every ordinary IPC slot is occupied', async t
   assert.ok(released.every(operation => operation.status === 'fulfilled'));
   await assert.rejects(bridge.invoke('read', {...output, offset:0, length:0}), /closed/);
 });
+
+for (const operation of ['write', 'sync']) {
+  test(`cancel queued during an active ${operation} releases the partial before retry`, async t => {
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const open = fs.open;
+    const mock = t.mock.method(fs, 'open', async (...args) => {
+      const handle = await open(...args);
+      if (String(args[0]).endsWith('.partial')) {
+        const original = handle[operation].bind(handle);
+        t.mock.method(handle, operation, async (...methodArgs) => {
+          entered.resolve();
+          await release.promise;
+          return original(...methodArgs);
+        });
+      }
+      return handle;
+    });
+    const bridge = await openBridge(t, {});
+    const output = await bridge.invoke('createOutput');
+    if (operation === 'sync') await bridge.invoke('write', {...output, offset:0, data:Buffer.from('partial')});
+    const active = operation === 'sync' ? bridge.invoke('finalize', output) : bridge.invoke('write', {...output, offset:0, data:Buffer.from('partial')});
+    // Attach handlers immediately; finalization intentionally rejects when the host sees cancellation.
+    const settled = Promise.allSettled([active]);
+    await entered.promise;
+    const cancelled = bridge.invoke('cancel', output);
+    release.resolve();
+    const [result] = await settled;
+    await cancelled;
+    if (operation === 'sync') {
+      assert.equal(result.status, 'rejected');
+      assert.match(result.reason.message, /cancelled/);
+    } else assert.equal(result.status, 'fulfilled');
+    mock.mock.restore();
+    await assert.rejects(bridge.invoke('read', {...output, offset:0, length:0}), /closed/);
+    const retry = await bridge.invoke('createOutput');
+    await bridge.invoke('write', {...retry, offset:0, data:Buffer.from('retry')});
+    await bridge.invoke('finalize', retry);
+    await bridge.invoke('cancel', retry);
+  });
+}
+
+test('Save As faults expose safe messages and retain the same finalized token', async t => {
+  let destination;
+  const bridge = await openBridge(t, {showSaveDialog:async () => ({canceled:false, filePath:destination})});
+  destination = path.join(bridge.tempRoot, 'saved.mp4');
+  const output = await bridge.invoke('createOutput');
+  await bridge.invoke('write', {...output, offset:0, data:Buffer.from('completed')});
+  await bridge.invoke('finalize', output);
+  for (const [code, message] of [['ENOSPC', /not enough disk space/], ['EDQUOT', /not enough disk space/], ['ENODEV', /no longer available/], ['EACCES', /does not permit/]]) {
+    const copy = t.mock.method(fs, 'copyFile', async () => {throw Object.assign(Error('SENSITIVE_SYNTHETIC_PATH'), {code});});
+    await assert.rejects(bridge.invoke('saveOutput', output), error => message.test(error.message) && !error.message.includes('SENSITIVE_SYNTHETIC_PATH'));
+    copy.mock.restore();
+    assert.equal(Buffer.from(await bridge.invoke('read', {...output, offset:0, length:9})).toString(), 'completed');
+  }
+  assert.deepEqual(await bridge.invoke('saveOutput', output), {status:'saved', name:'saved.mp4'});
+  assert.equal(await fs.readFile(destination, 'utf8'), 'completed');
+});

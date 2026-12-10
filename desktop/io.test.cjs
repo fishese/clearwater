@@ -1,7 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
-const {writeFileSync}=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const {createFileIO,MAX_CHUNK,MAX_OUTPUT}=require('./io.cjs');
@@ -61,10 +60,13 @@ test('desktop Save As preserves originals, handles destination collisions and cl
     assert.deepEqual(await io.saveOutput({...out,destination,isCancelled:()=>true}),{status:'cancelled'});
     await assert.rejects(fs.stat(destination),{code:'ENOENT'});
     assert.equal(await fs.readFile(temporary,'utf8'),'restored');
-    await assert.rejects(io.saveOutput({...out,destination,isCancelled:()=>{
-      writeFileSync(destination,'concurrent file');
-      return false;
-    }}),{code:'EEXIST'});
+    const link=fs.link;
+    const collision=t.mock.method(fs,'link',async (staged,target)=>{
+      await fs.writeFile(target,'concurrent file',{flag:'wx'});
+      return link(staged,target);
+    });
+    await assert.rejects(io.saveOutput({...out,destination}),{code:'EEXIST'});
+    collision.mock.restore();
     assert.equal(await fs.readFile(destination,'utf8'),'concurrent file');
     await fs.unlink(destination);
     assert.deepEqual(await io.saveOutput({...out,destination}),{status:'saved',name:'edited.mp4'});

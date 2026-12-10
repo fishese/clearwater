@@ -42,6 +42,7 @@ test('desktop library persists opaque entries and edits; relink verifies every s
   assert.deepEqual((await restarted.list())[0].recipe, recipe);
   const opened = await restarted.open(added.id);
   assert.equal(opened.status, 'ready');
+  assert.equal(opened.source.windowsLinkedLimits, process.platform === 'win32' ? true : undefined);
   assert.deepEqual(await files.read({...opened.source, offset:0, length:3}), new Uint8Array([97, 97, 97]));
   await files.closeSource(opened.source);
   await fs.rename(original, matching);

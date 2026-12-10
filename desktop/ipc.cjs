@@ -21,7 +21,8 @@ function fileError(error) {
   switch (error.code) {
     case 'CLEARWATER_SOURCE_CHANGED': return Error(error.message);
     case 'EEXIST': return Error('A file already exists at that destination. Choose a new name.');
-    case 'ENOSPC': return Error('There is not enough disk space to complete the video operation.');
+    case 'ENOSPC':
+    case 'EDQUOT': return Error('There is not enough disk space to complete the video operation.');
     case 'EPERM':
     case 'EACCES':
     case 'EROFS': return Error('The selected location does not permit this file operation.');
@@ -29,6 +30,11 @@ function fileError(error) {
     case 'EXDEV':
     case 'ENOTSUP':
     case 'EOPNOTSUPP': return Error('The selected destination does not support saving without overwriting.');
+    case 'ENODEV':
+    case 'ENOTCONN':
+    case 'ENXIO':
+    case 'ESTALE':
+    case 'ENOTDIR':
     case 'ENOENT': return Error('The selected file or folder is no longer available.');
     default: return error.code ? Error('The video file operation failed.') : error;
   }
@@ -90,6 +96,7 @@ async function installFileIO({ipcMain, dialog, window, tempRoot, profileRoot = t
   }
 
   async function dispatch(files, action, args) {
+    const isCancelled = () => !!closing || cleanups.has(args?.token);
     if (files === editor && LIBRARY_ACTIONS.has(action)) return dispatchLibrary(action, args);
     if (action === 'pickSource') {
       const file = await selectVideo('Open video');
@@ -97,16 +104,18 @@ async function installFileIO({ipcMain, dialog, window, tempRoot, profileRoot = t
     }
     if (action === 'saveOutput' && files === editor) {
       if (!files.isFinalized(args?.token)) throw Error('The video export is unfinished.');
+      if (isCancelled()) return {status:'cancelled'};
       const selection = await dialog.showSaveDialog(window, {
         title:'Save edited video',
         defaultPath:suggestedName(args?.suggestedName),
         filters:[{name:'MP4 video', extensions:['mp4']}],
       });
-      if (selection.canceled || closing) return {status:'cancelled'};
+      if (selection.canceled || isCancelled()) return {status:'cancelled'};
       if (!selection.filePath) throw Error('Choose an MP4 destination.');
-      return files.saveOutput({token:args.token, destination:selection.filePath, isCancelled:() => !!closing});
+      return files.saveOutput({token:args.token, destination:selection.filePath, isCancelled});
     }
     if (!FILE_ACTIONS.has(action)) throw Error('Unknown file operation.');
+    if (action === 'finalize') return files.finalize({token:args?.token, isCancelled});
     return files[action](args);
   }
 

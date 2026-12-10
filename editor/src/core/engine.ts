@@ -2,6 +2,7 @@ import { AI_ENGINES, aiExplanationLabel, isAIEngine } from './bundled-models';
 import { DEFAULT_HINTS, DEFAULT_MANUAL, type Analysis, type Hints, type Recipe, type Suggestion } from './types';
 import { isValidPhotoFinishSettings } from './photo-finish';
 import {validCrop} from './crop';
+import {videoDurationExceeds} from './platform-limits';
 
 export const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 const smooth = (lo: number, hi: number, x: number) => { const t = clamp((x-lo)/(hi-lo)); return t*t*(3-2*t); };
@@ -173,7 +174,8 @@ export function renderPixels(input:Uint8ClampedArray,recipe:Recipe,neuralBase?:U
 export function parseRecipe(value:unknown): Recipe {
   if(!value || typeof value!=='object') throw new Error('This is not a ClearWater recipe.');
   const r=migrateRetiredEngine(value as Recipe & {engine:string}) as Recipe;
-    if(r.videoCorrection!==undefined&&(!r.videoCorrection||typeof r.videoCorrection!=='object'||Array.isArray(r.videoCorrection)||!['sampled','fixed'].includes(r.videoCorrection.mode)||![2,5,10].includes(r.videoCorrection.interval)||!Number.isFinite(r.videoCorrection.referenceTime)||r.videoCorrection.referenceTime<0||r.videoCorrection.referenceTime>600))throw new Error('Invalid video correction settings.');
+    // Recipes travel between devices. The video worker clamps a fixed reference to the loaded clip.
+    if(r.videoCorrection!==undefined&&(!r.videoCorrection||typeof r.videoCorrection!=='object'||Array.isArray(r.videoCorrection)||!['sampled','fixed'].includes(r.videoCorrection.mode)||![2,5,10].includes(r.videoCorrection.interval)||!Number.isFinite(r.videoCorrection.referenceTime)||r.videoCorrection.referenceTime<0||videoDurationExceeds(r.videoCorrection.referenceTime,'desktop',true)))throw new Error('Invalid video correction settings.');
   const finite=(v:unknown,lo:number,hi:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=lo&&v<=hi;
   const triple=(v:unknown,lo:number,hi:number)=>Array.isArray(v)&&v.length===3&&v.every(n=>finite(n,lo,hi));
   if(r.cameraColour!==undefined&&(!r.cameraColour||r.cameraColour.source!=='fivea'||!Array.isArray(r.cameraColour.matrix)||r.cameraColour.matrix.length!==12||r.cameraColour.matrix.some((v,i)=>!finite(v,i%4===3?-.4:-2,i%4===3?.4:3))||!['balanced','baseline'].includes(r.engine)))throw new Error('Invalid camera AI colour settings.');

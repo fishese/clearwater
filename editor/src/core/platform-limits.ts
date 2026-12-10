@@ -58,6 +58,12 @@ export const PLATFORM_LIMITS:Record<MediaPlatform,PlatformLimits>={
  desktop:limits(),
 };
 export function limitsFor(platform:MediaPlatform):PlatformLimits {return PLATFORM_LIMITS[platform];}
+export const WINDOWS_LINKED_VIDEO_LIMITS={
+ videoBytes:1024*1024*1024,
+ videoSeconds:900,
+ compactExportBytes:1024*1024*1024,
+ sourceExportBytes:5*1024*1024*1024,
+};
 export function isMediaPlatform(value:unknown):value is MediaPlatform {return typeof value==='string'&&(MEDIA_PLATFORMS as readonly string[]).includes(value);}
 export function isLimitCode(value:unknown):value is LimitCode {return typeof value==='string'&&(LIMIT_CODES as readonly string[]).includes(value);}
 
@@ -161,21 +167,22 @@ export class PlatformLimitError extends Error {
  }
 }
 
-export function assertVideoBytes(bytes:number,platform:MediaPlatform):void {
- const limit=limitsFor(platform).videoBytes;
+export function assertVideoBytes(bytes:number,platform:MediaPlatform,windowsLinked=false):void {
+ const limit=windowsLinked&&platform==='desktop'?WINDOWS_LINKED_VIDEO_LIMITS.videoBytes:limitsFor(platform).videoBytes;
  if(bytes>limit)throw new PlatformLimitError('too-large',platform,{unit:'bytes',actual:bytes,limit});
 }
 /** Same boundary as Android HDR: rounded microseconds greater than videoSeconds plus videoDurationToleranceSeconds. */
-export function videoDurationExceeds(duration:number,platform:MediaPlatform):boolean {
+export function videoDurationExceeds(duration:number,platform:MediaPlatform,windowsLinked=false):boolean {
  const row=limitsFor(platform);
  const actualUs=Math.round(duration*1_000_000);
- const limitUs=Math.round(row.videoSeconds*1_000_000)+Math.round(row.videoDurationToleranceSeconds*1_000_000);
+ const seconds=windowsLinked&&platform==='desktop'?WINDOWS_LINKED_VIDEO_LIMITS.videoSeconds:row.videoSeconds;
+ const limitUs=Math.round(seconds*1_000_000)+Math.round(row.videoDurationToleranceSeconds*1_000_000);
  return actualUs>limitUs;
 }
-export function assertVideoDuration(duration:number,platform:MediaPlatform):void {
- const limit=limitsFor(platform).videoSeconds;
+export function assertVideoDuration(duration:number,platform:MediaPlatform,windowsLinked=false):void {
+ const limit=windowsLinked&&platform==='desktop'?WINDOWS_LINKED_VIDEO_LIMITS.videoSeconds:limitsFor(platform).videoSeconds;
  if(!Number.isFinite(duration)||duration<=0)throw new PlatformLimitError('unreadable',platform);
- if(videoDurationExceeds(duration,platform))throw new PlatformLimitError('too-long',platform,{unit:'seconds',actual:duration,limit});
+ if(videoDurationExceeds(duration,platform,windowsLinked))throw new PlatformLimitError('too-long',platform,{unit:'seconds',actual:duration,limit});
 }
 /** Quarter-turns swap axes. Matches ClearWaterHdrPlugin after MediaFormat.KEY_ROTATION, and Mediabunny display size. */
 export function displayFrameSize(width:number,height:number,rotationDegrees:number):{width:number;height:number} {

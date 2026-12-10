@@ -9,6 +9,15 @@ import {
 const facts=(capacitorPlatform:string,userAgent:string,navigatorPlatform='',maxTouchPoints=0)=>({capacitorPlatform,userAgent,navigatorPlatform,maxTouchPoints});
 
 describe('platform limit table',()=>{
+ it('scopes the Windows linked byte and duration boundaries to the explicit video route',()=>{
+  const gib=1024*1024*1024;
+  expect(()=>assertVideoBytes(gib,'desktop',true)).not.toThrow();
+  expect(()=>assertVideoBytes(gib+1,'desktop',true)).toThrow(/1 GB/);
+  expect(()=>assertVideoDuration(900.001,'desktop',true)).not.toThrow();
+  expect(()=>assertVideoDuration(900.0016,'desktop',true)).toThrow(/15:00/);
+  expect(()=>assertVideoBytes(gib,'desktop')).toThrow(/512 MB/);
+  expect(()=>assertVideoDuration(900,'desktop')).toThrow(/10:00/);
+ });
  it('keeps an independent row for each runtime',()=>{
   expect(Object.keys(PLATFORM_LIMITS).sort()).toEqual([...MEDIA_PLATFORMS].sort());
   const saved={...PLATFORM_LIMITS['ios-safari']};

@@ -21,8 +21,8 @@ import BatchDialog from './BatchDialog';
 import CropDialog from './CropDialog';
 import {cropBounds,FULL_CROP} from './core/crop';
 import Camera,{type CameraHandle,type CameraSaveResult,type CameraCaptureDetails} from './Camera';
-import {isVideo,isRaw,supportedMedia,mediaLimit,videoTime,videoExportPlan,type VideoExportMode,type VideoInfo} from './core/media';
-import {PlatformLimitError,presentMediaError} from './core/platform-limits';
+import {isVideo,isRaw,supportedMedia,mediaLimit,videoTime,videoExportPlan,assertBlobVideoSource,type VideoExportMode,type VideoInfo} from './core/media';
+import {PlatformLimitError,presentMediaError,normalizeMediaError} from './core/platform-limits';
 import {currentMediaPlatform} from './platform/runtime';
 import {useStableTabScroll} from './use-stable-tab-scroll';
 import {useLaunchMode} from './use-launch-mode';
@@ -177,7 +177,7 @@ export default function App() {
   const [dimensions,setDimensions]=useState<[number,number]>([1,1]);
   const [videoInfo,setVideoInfo]=useState<VideoInfo|null>(null),[previewTime,setPreviewTime]=useState(0),[previewPlaying,setPreviewPlaying]=useState(false),[keepAudio,setKeepAudio]=useState(true);
   const [exportMode,setExportMode]=useState<VideoExportMode>('compatible');
-  const videoPlan=videoInfo?videoExportPlan({...videoInfo,hasAudio:videoInfo.hasAudio&&keepAudio},exportMode,currentMediaPlatform()):null;
+  const videoPlan=videoInfo?videoExportPlan({...videoInfo,hasAudio:videoInfo.hasAudio&&keepAudio},exportMode,currentMediaPlatform(),desktopFiles()&&videoInfo.windowsLinkedSource?'disk':'blob'):null;
   const [hdrConverting,setHdrConverting]=useState(false),[hdrProgress,setHdrProgress]=useState(0);
   const [modelStatus,setModelStatus]=useState('');
   const [customOpen,setCustomOpen]=useState(false),[customModel,setCustomModel]=useState<CustomModel|null>(null),[rememberedModel,setRememberedModel]=useState<CustomModel|null>(null),[savedModels,setSavedModels]=useState<SavedCustomModel[]>([]),[modelsHydrated,setModelsHydrated]=useState(false),[customAccepted,setCustomAccepted]=useState(false),[customLoading,setCustomLoading]=useState(false),[customFile,setCustomFile]=useState<Blob|null>(null),[customCandidate,setCustomCandidate]=useState<File|null>(null),[customName,setCustomName]=useState(''),[saveCustomOnDevice,setSaveCustomOnDevice]=useState(true);
@@ -190,11 +190,12 @@ export default function App() {
   const [saveDialog,setSaveDialog]=useState(false),[saveName,setSaveName]=useState('');
   const exportTarget=useRef<{name:string;kind:'photo'|'video';folder?:LocalDirectoryHandle;cameraId?:string;cameraUri?:string;share?:boolean}|null>(null),librarySwitchLock=useRef(false);
   const desktopOutput=useRef<string|null>(null);
+  const [desktopSaveRetry,setDesktopSaveRetry]=useState<{token:string;metadataWarning?:string;error?:string}|null>(null);
   const desktopOutputTokens=useRef(new Set<string>());
   const desktopSourceTokens=useRef(new Set<string>());
   const desktopPickerBusy=useRef(false);
   function closeDesktopSource(token:string){desktopSourceTokens.current.delete(token);void desktopFiles()?.invoke('closeSource',{token}).catch(()=>{});}
-  function discardDesktopOutput(token=desktopOutput.current){if(!token)return;if(desktopOutput.current===token)desktopOutput.current=null;void desktopFiles()?.invoke('cancel',{token}).catch(()=>{}).finally(()=>desktopOutputTokens.current.delete(token));}
+  function discardDesktopOutput(token=desktopOutput.current){if(!token)return;if(desktopOutput.current===token)desktopOutput.current=null;setDesktopSaveRetry(current=>current?.token===token?null:current);void desktopFiles()?.invoke('cancel',{token}).catch(()=>{}).finally(()=>desktopOutputTokens.current.delete(token));}
   const [shareReady,setShareReady]=useState<{blob:Blob;name:string}|null>(null);
   const [iosWebSave,setIosWebSave]=useState<{blob:Blob;name:string}|null>(null);
   const iosWebShareLock=useRef(false);
@@ -419,13 +420,15 @@ export default function App() {
   async function finishDesktopExport(token:string,metadataWarning?:string){
     const target=exportTarget.current,bridge=desktopFiles();
     if(!target||!bridge||desktopOutput.current!==token){if(bridge)void bridge.invoke('cancel',{token}).catch(()=>{});return;}
-    setSaving(true);
+    setDesktopSaveRetry(null);setSaving(true);
     try{
       const result=await bridge.invoke('saveOutput',{token,suggestedName:target.name});
-      if(result.status==='saved')notify(t('Saved {0}.',[result.name])+(metadataWarning?` ${message(metadataWarning)}`:''));
-      else notify(t('Export cancelled.'));
-    }catch(error){notify(error instanceof Error?error.message:t('Could not save this file. Please choose a writable folder.'));}
-    finally{discardDesktopOutput(token);if(desktopOutput.current===null){exportTarget.current=null;setSaving(false);setExporting(false);setProgress(100);}}
+      if(result.status==='saved'){
+        notify(t('Saved {0}.',[result.name])+(metadataWarning?` ${message(metadataWarning)}`:''));
+        discardDesktopOutput(token);exportTarget.current=null;setExporting(false);setProgress(100);
+      }else if(desktopOutput.current===token)setDesktopSaveRetry({token,metadataWarning});
+    }catch(error){if(desktopOutput.current===token)setDesktopSaveRetry({token,metadataWarning,error:error instanceof Error?error.message:t('Could not save this file. Please choose a writable folder.')});}
+    finally{setSaving(false);}
   }
   async function updateApp(){
     if(updating||exporting||saving)return;setUpdating(true);
@@ -488,7 +491,7 @@ export default function App() {
       setPhotos(all=>newestPhotos(all.some(p=>p.id===item.id)?all.map(p=>p.id===item.id&&p.desktopVideoStatus?{...p,file:item.file,desktopVideoStatus:item.desktopVideoStatus}:p):[...all,item]));
       setFolderBrowser(null);setReady(false);setActive(item.id);setPhotoReload(value=>value+1);
     }catch(error){
-      if(epoch===collectionEpoch.current)notify(relink?t('Could not relink the video. Choose the original file.'):t('Could not open the selected video.'));
+      if(epoch===collectionEpoch.current){const parsed=normalizeMediaError(error,currentMediaPlatform());notify(parsed instanceof PlatformLimitError?parsed.message:relink?t('Could not relink the video. Choose the original file.'):t('Could not open the selected video.'));}
     }finally{desktopPickerBusy.current=false;setSaving(false);}
   }
   async function saveCameraCapture(file:File,recipe:Recipe,details?:CameraCaptureDetails):Promise<CameraSaveResult> {
@@ -979,12 +982,17 @@ export default function App() {
     if(!canEdit||rendering||saving||exporting||!photo)return;
     if(video&&!capabilities.videoExport){notify(t('Video editing and export are unavailable on this device.'));return;}
     if(capabilities.platform==='ios'&&!capabilities.nativeMediaSave){notify(t('Photo export is unavailable in this iOS build.'));return;}
-    if(video&&videoPlan&&!videoPlan.supported){notify(message(videoPlan.reason??''));return;}
+    if(video&&videoInfo){
+      const info={...videoInfo,hasAudio:videoInfo.hasAudio&&keepAudio};
+      try{if(shareOnly)assertBlobVideoSource(info,currentMediaPlatform());}catch(error){notify(presentMediaError(error));return;}
+      const plan=shareOnly?videoExportPlan(info,exportMode,currentMediaPlatform(),'blob'):videoPlan;
+      if(plan&&!plan.supported){notify(message(plan.reason??''));return;}
+    }
     if(saveAs&&!saveDialog&&supportsFolder()&&!(video&&desktopFiles())){setSaveName(restoredName(photo.file.name,exportFormat,!outputFolder));setSaveDialog(true);return;}
     pauseVideoPreview();
     setShareReady(null);setIosWebSave(null);
     const exportGeneration=generation.current;
-    setExporting(true);setProgress(0);
+    setDesktopSaveRetry(null);setExporting(true);setProgress(0);
     try {
       const bridge=desktopFiles();
       if(video&&bridge&&!shareOnly&&!saveGallery){
@@ -1034,7 +1042,7 @@ export default function App() {
       try{const shared=await shareIOSFile(blob,name);if(shared.completed)notify(t('Saved {0}.',[name]));}catch(error){notify(presentMediaError(error)||t('Photo export is unavailable in this iOS build.'));}
     }else download(blob,name);
   }
-  function cancelExport(){if(saving)return;pauseVideoPreview();clearPreviewRenderQueue();generation.current++;exportTarget.current=null;worker.current?.postMessage({type:'cancel',gen:generation.current});discardDesktopOutput();setExporting(false);notify(t("Export cancelled."));}
+  function cancelExport(){if(saving)return;pauseVideoPreview();clearPreviewRenderQueue();generation.current++;exportTarget.current=null;worker.current?.postMessage({type:'cancel',gen:generation.current});discardDesktopOutput();setDesktopSaveRetry(null);setExporting(false);notify(t("Export cancelled."));}
   function pickNeutralAt(clientX:number,clientY:number,frame:HTMLDivElement){
     if(!eyedropper||!canEdit||!originalCanvas.current||!recipe)return;
     const c=originalCanvas.current,rect=frame.getBoundingClientRect();
@@ -1379,7 +1387,7 @@ export default function App() {
     {storageWarning&&<div className="storage-warning" role="status">{t("Local storage is unavailable or full. Export your edits before closing.")}<button aria-label={t("Dismiss storage warning")} onClick={()=>setStorageWarning(false)}><X size={14}/></button></div>}
     {notice&&<div className="toast" role="status"><span>{message(notice)}</span><button aria-label={t("Dismiss message")} onClick={()=>setNotice('')}><X size={15}/></button></div>}
     {hdrConverting&&<div className="modal-shade"><div className="export-dialog" role="dialog" aria-modal="true" aria-labelledby="hdr-conversion-title"><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}icon-192.png`} alt=""/></span><h2 id="hdr-conversion-title">{t("Converting HDR video to SDR")}</h2><p>{t("Preparing HDR video…")}</p><progress max="100" value={hdrProgress}/><span>{hdrProgress}%</span><button className="button secondary" onClick={()=>void cancelHdrWorkingCopy()}>{t("Cancel conversion")}</button></div></div>}
-    {exporting&&<div className="modal-shade"><div className="export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title"><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}icon-192.png`} alt=""/></span><h2 id="export-title">{t("Exporting")} {video?t("video"):t("photo")}</h2><p>{saving?(exportTarget.current?.share?t("Preparing file to share…"):t("Saving your restored file…")):video?t("Processing video frames locally. Keep this app open."):t("Rendering your photo at the selected resolution.")}</p><progress max="100" value={progress}/><span>{progress}%</span><button className="button secondary" disabled={saving} onClick={cancelExport}>{t("Cancel export")}</button></div></div>}
+    {exporting&&<div className="modal-shade"><div className="export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title"><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}icon-192.png`} alt=""/></span><h2 id="export-title">{t("Exporting")} {video?t("video"):t("photo")}</h2>{desktopSaveRetry?<><p>{t('Your video is ready. Choose a location to save it, or discard the export.')}</p>{desktopSaveRetry.error&&<p role="alert">{desktopSaveRetry.error}</p>}<button className="button primary" onClick={()=>void finishDesktopExport(desktopSaveRetry.token,desktopSaveRetry.metadataWarning)}>{t('Save as…')}</button><button className="button secondary" onClick={cancelExport}>{t('Discard')}</button></>:<><p>{saving?(exportTarget.current?.share?t("Preparing file to share…"):t("Saving your restored file…")):video?t("Processing video frames locally. Keep this app open."):t("Rendering your photo at the selected resolution.")}</p><progress max="100" value={progress}/><span>{progress}%</span><button className="button secondary" disabled={saving} onClick={cancelExport}>{t("Cancel export")}</button></>}</div></div>}
   </div>{batchOpen&&<BatchDialog platform={capabilities.platform} initialEngine={recipe?.engine??'wwe'} custom={customFile&&customModel?{file:customFile,config:customModel}:undefined} savedModels={savedModels} loadSavedModel={loadSavedModelForBatch} onSavingChange={isSaving=>{batchSavingRef.current=isSaving;}} resolution={photoResolution} device={photoDevice} onClose={()=>{batchSavingRef.current=false;setBatchOpen(false);}}/>}{cropOpen&&editedCanvas.current&&<CropDialog canvas={editedCanvas.current} sourceWidth={dimensions[0]} sourceHeight={dimensions[1]} initial={recipe?.crop} onClose={()=>setCropOpen(false)} onApply={crop=>{const previous=recipe?.crop??{x:0,y:0,width:1,height:1};if(cropTarget.current===activeRef.current&&canEdit&&(['x','y','width','height'] as const).some(key=>crop[key]!==previous[key])){update(r=>{const next={...r};if(crop.x===0&&crop.y===0&&crop.width===1&&crop.height===1)delete next.crop;else next.crop=crop;return next;});setZoom(1);}setCropOpen(false);}}/>}{about&&!settingsOpen&&<About onClose={closeAbout} customModel={customModel} onOpenSettings={()=>setSettingsOpen(true)}/>}
   {settingsOpen&&<Settings parentAbout={about} onClose={closeSettings} onRestoreCamera={restoreCameraCollection} onRestoreIOSCaptures={restoreIOSPrivateCaptures} onDeleteIOSCaptures={deleteIOSPrivateCaptures} restoringCamera={cameraArchiveBusy} savedModels={savedModels} activeCustomModel={customModel} onAddCustomModel={()=>{setSettingsOpen(false);setCustomCandidate(null);setCustomName('');setCustomError('');setSaveCustomOnDevice(true);setCustomOpen(true);}} onRenameCustomModel={handleRenameCustomModel} onDeleteCustomModel={handleDeleteCustomModel}/>}{cameraOpen&&<Camera ref={cameraRef} onClose={()=>{if(cameraLastCapture.current)setActive(cameraLastCapture.current);setCameraOpen(false);}} onCapture={saveCameraCapture}/>}</>;
 }

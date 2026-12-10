@@ -8,8 +8,9 @@ const MAX_CHUNK = 1024 * 1024;
 const MAX_OUTPUT = 16 * 1024 * 1024 * 1024;
 const MAX_SOURCES = 32;
 const MAX_ACTIVE_OUTPUTS = 2;
-// Keep in sync with the desktop import guard in editor/src/core/platform-limits.ts.
 const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
+// Keep in sync with WINDOWS_LINKED_VIDEO_LIMITS in editor/src/core/platform-limits.ts.
+const MAX_WINDOWS_LINKED_SOURCE_BYTES = 1024 * 1024 * 1024;
 function integer(value) { return Number.isSafeInteger(value) && value >= 0; }
 function allowed(file) {
   const resolved = path.resolve(file).replaceAll('/', '\\').toLowerCase();
@@ -35,10 +36,11 @@ async function checkedOriginal(file) {
   if (!stat.isFile()) throw sourceChanged();
   return {actual, stat, identity:identity(stat)};
 }
-async function openOriginal(file, expected) {
+async function openOriginal(file, expected, maxBytes = MAX_SOURCE_BYTES) {
   const checked = await checkedOriginal(file);
   if (expected && (checked.actual !== file || !sameIdentity(checked.identity, expected))) throw sourceChanged();
-  if (!integer(checked.identity.size) || checked.identity.size > MAX_SOURCE_BYTES) throw Error('Video exceeds the 512 MiB import limit.');
+  const size = checked.identity.size;
+  if (!integer(size) || size > maxBytes) throw Error(`cw-limit/too-large/bytes/${size}/${maxBytes}`);
   const handle = await fs.open(checked.actual, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const stat = await handle.stat({bigint:true});
@@ -54,8 +56,8 @@ async function assertOriginal(original) {
   const opened = await original.handle.stat({bigint:true});
   if (!current?.isFile() || !sameFile(opened, current) || !sameIdentity(identity(opened), original.identity)) throw sourceChanged();
 }
-async function fingerprintOriginal(file, isCancelled) {
-  const original = await openOriginal(file);
+async function fingerprintOriginal(file, isCancelled, maxBytes) {
+  const original = await openOriginal(file, undefined, maxBytes);
   try {
     const hash = createHash('sha256');
     let size = 0;
@@ -85,6 +87,7 @@ async function createFileIO({tempRoot = os.tmpdir(), retainFinalized = true} = {
   allowed(tempRoot);
   const root = await fs.mkdtemp(path.join(tempRoot, 'clearwater-desktop-'));
   const handles = new Map();
+  const staging = new Map();
   const get = token => { const entry = handles.get(token); if (!entry) throw Error('File handle is closed.'); return entry; };
   const describe = (token, entry) => ({token, size:entry.size, ...(entry.source ? {name:entry.name, lastModified:Number(entry.identity.modified) / 1e6} : {})});
   async function discard(entry) {
@@ -92,10 +95,23 @@ async function createFileIO({tempRoot = os.tmpdir(), retainFinalized = true} = {
     entry.handle = undefined;
     await fs.unlink(entry.file).catch(error => { if (error.code !== 'ENOENT') throw error; });
   }
+  async function cleanStage(stage) {
+    const original = staging.get(stage);
+    try {
+      const current = await fs.lstat(stage, {bigint:true});
+      if (current.isDirectory() && sameFile(current, original)) {
+        await fs.unlink(path.join(stage, 'video.mp4')).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        await fs.rmdir(stage);
+      }
+      staging.delete(stage);
+    } catch { /* Retry if the destination becomes available again during this session. */ }
+  }
   const api = {
-    async openSource(file, expected, name = path.basename(file)) {
+    async openSource(file, expected, name = path.basename(file), maxBytes) {
       if ([...handles.values()].filter(entry => entry.source).length >= MAX_SOURCES) throw Error('Too many video sources are open.');
-      const original = await openOriginal(file, expected);
+      const original = await openOriginal(file, expected, maxBytes);
       const token = randomUUID();
       const entry = {...original, source:true, size:original.identity.size, name};
       handles.set(token, entry);
@@ -126,11 +142,20 @@ async function createFileIO({tempRoot = os.tmpdir(), retainFinalized = true} = {
       while (done < data.byteLength) { const result = await entry.handle.write(data, done, data.byteLength-done, offset+done); if (!result.bytesWritten) throw Error('Disk write made no progress.'); done += result.bytesWritten; }
       entry.size = Math.max(entry.size, offset+data.byteLength); return {size:entry.size};
     },
-    async finalize({token}) {
+    async finalize({token, isCancelled = () => false}) {
       const entry = get(token); if (entry.source || entry.finalized) throw Error('Invalid output.');
-      await entry.handle.sync(); await entry.handle.close(); entry.handle = undefined;
+      const check = () => { if (isCancelled()) throw Error('Export cancelled.'); };
+      check();
+      await entry.handle.sync();
+      check();
+      await entry.handle.close();
+      entry.handle = undefined;
+      check();
       const destination = path.join(root, token+'.mp4'); await fs.rename(entry.file, destination);
-      entry.file = destination; entry.finalized = true; return describe(token, entry);
+      entry.file = destination;
+      check();
+      entry.finalized = true;
+      return describe(token, entry);
     },
     async cancel({token}) {
       const entry = handles.get(token); if (!entry) return;
@@ -149,28 +174,34 @@ async function createFileIO({tempRoot = os.tmpdir(), retainFinalized = true} = {
     async saveOutput({token, destination, isCancelled = () => false}) {
       const entry = get(token);
       if (!entry.finalized) throw Error('The video export is unfinished.');
+      if (isCancelled()) return {status:'cancelled'};
       if (!path.isAbsolute(destination) || path.extname(destination).toLowerCase() !== '.mp4' || path.basename(destination).includes(':')) throw Error('Choose an MP4 destination.');
       allowed(destination);
       const parent = await fs.realpath(path.dirname(destination));
       allowed(parent);
+      for (const stage of staging.keys()) if (path.dirname(stage) === parent) await cleanStage(stage);
       const target = path.join(parent, path.basename(destination));
       allowed(target);
       const existing = await fs.lstat(target).catch(error => { if (error.code !== 'ENOENT') throw error; });
       if (existing) throw Error('A file already exists at that destination. Choose a new name.');
+      if (isCancelled()) return {status:'cancelled'};
 
       // Stage on the destination volume, then publish the complete file with an exclusive link.
       // Filesystems without hard links fail before the requested destination is created.
       const stage = await fs.mkdtemp(path.join(parent, '.clearwater-export-'));
       const stagedFile = path.join(stage, 'video.mp4');
       try {
+        staging.set(stage, await fs.lstat(stage, {bigint:true}));
+        if (isCancelled()) return {status:'cancelled'};
         await fs.copyFile(entry.file, stagedFile, constants.COPYFILE_EXCL);
+        if (isCancelled()) return {status:'cancelled'};
         const stagedHandle = await fs.open(stagedFile, 'r+');
         try { await stagedHandle.sync(); } finally { await stagedHandle.close(); }
         if (isCancelled()) return {status:'cancelled'};
         await fs.link(stagedFile, target);
       } finally {
-        await fs.unlink(stagedFile).catch(() => {});
-        await fs.rmdir(stage).catch(() => {});
+        if (staging.has(stage)) await cleanStage(stage);
+        else await fs.rmdir(stage).catch(() => {});
       }
       // The published file is independent of the managed copy even if temporary cleanup fails.
       if (!retainFinalized) {
@@ -186,9 +217,10 @@ async function createFileIO({tempRoot = os.tmpdir(), retainFinalized = true} = {
         else await discard(entry).catch(() => {});
       }
       handles.clear();
+      for (const stage of staging.keys()) await cleanStage(stage);
       await fs.rmdir(root).catch(() => {});
     },
   };
   return api;
 }
-module.exports = {createFileIO, fingerprintOriginal, originalStatus, allowed, MAX_CHUNK, MAX_OUTPUT, MAX_SOURCE_BYTES};
+module.exports = {createFileIO, fingerprintOriginal, originalStatus, allowed, MAX_CHUNK, MAX_OUTPUT, MAX_SOURCE_BYTES, MAX_WINDOWS_LINKED_SOURCE_BYTES};

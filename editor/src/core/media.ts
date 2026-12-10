@@ -1,11 +1,12 @@
-import {currentMediaPlatform,limitsFor,PlatformLimitError,type MediaPlatform} from './platform-limits';
+import {assertVideoBytes,assertVideoDuration,currentMediaPlatform,limitsFor,PlatformLimitError,WINDOWS_LINKED_VIDEO_LIMITS,type MediaPlatform} from './platform-limits';
 const desktopLimits=limitsFor('desktop');
 export const MAX_VIDEO_BYTES=desktopLimits.videoBytes;
 export const MAX_VIDEO_SECONDS=desktopLimits.videoSeconds;
 export const MAX_VIDEO_OUTPUT_BYTES=desktopLimits.compactExportBytes;
 export const MAX_SOURCE_VIDEO_OUTPUT_BYTES=desktopLimits.sourceExportBytes;
+const MAX_COMPACT_BITRATE=8_000_000;
 // Reserve space for audio, muxing overhead and encoder bitrate variation.
-export const videoBitrate=(duration:number,outputBytes=MAX_VIDEO_OUTPUT_BYTES)=>Math.min(8_000_000,Math.max(500_000,Math.floor(outputBytes*.8*8/Math.max(1,duration)-256_000)));
+export const videoBitrate=(duration:number,outputBytes=MAX_VIDEO_OUTPUT_BYTES)=>Math.min(MAX_COMPACT_BITRATE,Math.max(500_000,Math.floor(outputBytes*.8*8/Math.max(1,duration)-256_000)));
 export function isVideo(file:{name:string;type?:string}){return /\.(mp4|mov)$/i.test(file.name)||['video/mp4','video/quicktime'].includes(file.type??'');}
 export function isRaw(file:{name?:string;type?:string}){return /\.dng$/i.test(file.name??'')||['image/dng','image/x-adobe-dng'].includes(file.type??'');}
 export function supportedMedia(file:{name:string;type?:string}){return isVideo(file)||isRaw(file)||/\.(jpe?g|png|heic|heif)$/i.test(file.name)||['image/jpeg','image/png','image/heic','image/heif'].includes(file.type??'');}
@@ -83,9 +84,15 @@ export function videoMetadataTags(tags:VideoMetadataTags,keep:boolean):VideoMeta
  if(!keep)return {};
  return {...(tags.title?{title:tags.title}:{}),...(tags.description?{description:tags.description}:{}),...(tags.comment?{comment:tags.comment}:{}),...(tags.date?{date:tags.date}:{})};
 }
-export function videoExportPlan(info:VideoInfo,mode:VideoExportMode='compatible',platform:MediaPlatform=currentMediaPlatform()):VideoExportPlan{
+export function assertBlobVideoSource(info:VideoInfo,platform:MediaPlatform):void{
+ if(!info.windowsLinkedSource)return;
+ assertVideoBytes(info.windowsLinkedSource.size,platform);
+ assertVideoDuration(info.windowsLinkedSource.duration,platform);
+}
+export function videoExportPlan(info:VideoInfo,mode:VideoExportMode='compatible',platform:MediaPlatform=currentMediaPlatform(),destination:'blob'|'disk'='blob'):VideoExportPlan{
  const source=mode==='source';
- const row=limitsFor(platform);
+ const windowsLinked=platform==='desktop'&&destination==='disk'&&!!info.windowsLinkedSource;
+ const row=windowsLinked?WINDOWS_LINKED_VIDEO_LIMITS:limitsFor(platform);
  const width=source?(info.sourceWidth??info.outputWidth):info.outputWidth;
  const height=source?(info.sourceHeight??info.outputHeight):info.outputHeight;
  const maxOutputBytes=source?row.sourceExportBytes:row.compactExportBytes;
@@ -94,11 +101,11 @@ export function videoExportPlan(info:VideoInfo,mode:VideoExportMode='compatible'
  // fixed ceiling. It never lowers this target to make a long clip fit the file cap.
  const bitrate=source
   ?Math.min(36_000_000,Math.max(8_000_000,Math.round(12_000_000*(width*height/(1920*1080))*((info.sourceFrameRate??info.frameRate??30)/30))))
-  :videoBitrate(info.duration,row.compactExportBytes);
+  :windowsLinked?MAX_COMPACT_BITRATE:videoBitrate(info.duration,row.compactExportBytes);
  const audioReserve=info.hasAudio?(source?512_000:256_000)*info.duration:0;
  const estimatedBytes=Math.ceil((bitrate*info.duration+audioReserve)*(source?1.15:1.08)/8);
  const supported=Number.isFinite(estimatedBytes)&&estimatedBytes<=maxOutputBytes;
  const reason=supported?undefined:new PlatformLimitError('too-large',platform,{unit:'bytes',actual:estimatedBytes,limit:maxOutputBytes}).message;
  return {mode,width,height,bitrate,estimatedBytes,maxOutputBytes,...(frameRate===undefined?{}:{frameRate}),supported,...(reason?{reason}:{})};
 }
-export interface VideoInfo {duration:number;codec:string;hasAudio:boolean;outputWidth:number;outputHeight:number;frameRate:number;sourceWidth?:number;sourceHeight?:number;sourceFrameRate?:number;creationDate?:Date;hdrToneMapped?:boolean}
+export interface VideoInfo {duration:number;codec:string;hasAudio:boolean;outputWidth:number;outputHeight:number;frameRate:number;sourceWidth?:number;sourceHeight?:number;sourceFrameRate?:number;creationDate?:Date;hdrToneMapped?:boolean;windowsLinkedSource?:{size:number;duration:number}}

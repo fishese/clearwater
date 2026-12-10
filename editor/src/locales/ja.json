@@ -926,5 +926,7 @@
   "Exported with metadata notes": "メタデータの注意点付きで書き出しました",
   "Free": "自由",
   "Original": "元の比率",
-  "Aspect ratio": "縦横比"
+  "Aspect ratio": "縦横比",
+  "Your video is ready. Choose a location to save it, or discard the export.": "動画の準備ができました。保存先を選ぶか、書き出しを破棄してください。",
+  "On Windows, Open video… accepts up to 1 GiB and 15 minutes. The limits below apply to other import and sharing paths.": "Windowsでは「動画を開く…」で最大1 GiB、15分の動画を読み込めます。以下の制限はその他の読み込み・共有方法に適用されます。"
 }

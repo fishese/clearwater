@@ -30,4 +30,10 @@ describe('sampled video colour',()=>{
   expect(parseRecipe(recipe).videoCorrection).toEqual(recipe.videoCorrection);expect(renderPixels(image,recipe,applyColour(image,IDENTITY))).toEqual(image);
   expect(()=>parseRecipe({...recipe,videoCorrection:{mode:'sampled',interval:0,referenceTime:0}})).toThrow();
  });
+ it('preserves a saved fixed frame after ten minutes',()=>{
+  const recipe=makeRecipe(analyse(image,64,64));
+  const videoCorrection={mode:'fixed',interval:5,referenceTime:898.5} as const;
+  expect(parseRecipe({...recipe,videoCorrection}).videoCorrection).toEqual(videoCorrection);
+  expect(()=>parseRecipe({...recipe,videoCorrection:{...videoCorrection,referenceTime:900.002}})).toThrow(/Invalid video correction settings/);
+ });
 });

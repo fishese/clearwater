@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const {constants} = require('node:fs');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
-const {fingerprintOriginal, originalStatus, allowed, MAX_SOURCE_BYTES} = require('./io.cjs');
+const {fingerprintOriginal, originalStatus, allowed, MAX_SOURCE_BYTES, MAX_WINDOWS_LINKED_SOURCE_BYTES} = require('./io.cjs');
 
 const VERSION = 1;
 const MAX_VIDEOS = 100;
@@ -10,6 +10,8 @@ const MAX_EDIT_BYTES = 64 * 1024;
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const VIDEO_EXTENSION = /\.(mp4|mov)$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const windowsLinkedLimits = process.platform === 'win32';
+const MAX_LINKED_SOURCE_BYTES = windowsLinkedLimits ? MAX_WINDOWS_LINKED_SOURCE_BYTES : MAX_SOURCE_BYTES;
 
 function validateRecipe(value) {
   if (!value || Object.getPrototypeOf(value) !== Object.prototype) throw Error('Invalid video recipe.');
@@ -36,7 +38,7 @@ function validateEntry(entry) {
       || typeof entry.name !== 'string' || entry.name.length > 512 || /[\\/\x00]/.test(entry.name) || !VIDEO_EXTENSION.test(entry.name)
       || !/^[0-9a-f]{64}$/.test(entry.hash) || !Number.isSafeInteger(entry.addedAt) || entry.addedAt < 0) throw Error('Invalid desktop video library entry.');
   const {identity} = entry;
-  if (!identity || !Number.isSafeInteger(identity.size) || identity.size < 0 || identity.size > MAX_SOURCE_BYTES
+  if (!identity || !Number.isSafeInteger(identity.size) || identity.size < 0 || identity.size > MAX_WINDOWS_LINKED_SOURCE_BYTES
       || ![identity.dev, identity.ino, identity.modified, identity.changed].every(value => typeof value === 'string' && /^-?\d{1,25}$/.test(value))) throw Error('Invalid desktop video source identity.');
   if (entry.recipe !== undefined) validateRecipe(entry.recipe);
   validateThumbnail(entry.thumbnail);
@@ -137,7 +139,7 @@ async function createVideoLibrary({profileRoot, files, isCancelled = () => false
     },
     async add(file) {
       await load();
-      const ref = await fingerprintOriginal(file, isCancelled);
+      const ref = await fingerprintOriginal(file, isCancelled, MAX_LINKED_SOURCE_BYTES);
       const existing = [...entries.values()].find(entry => entry.file === ref.file && entry.hash === ref.hash);
       if (existing && await originalStatus(existing.file, existing.identity) === 'ready') return describe(existing, 'ready');
       if (!existing && entries.size >= MAX_VIDEOS) throw Error('Desktop video library is full.');
@@ -149,8 +151,8 @@ async function createVideoLibrary({profileRoot, files, isCancelled = () => false
       await load();
       const entry = get(id);
       try {
-        const source = await files.openSource(entry.file, entry.identity, entry.name);
-        return {status:'ready', source};
+        const source = await files.openSource(entry.file, entry.identity, entry.name, MAX_LINKED_SOURCE_BYTES);
+        return {status:'ready', source:windowsLinkedLimits ? {...source, windowsLinkedLimits} : source};
       } catch (error) {
         const status = await originalStatus(entry.file, entry.identity);
         if (status !== 'ready') return {status};
@@ -161,7 +163,7 @@ async function createVideoLibrary({profileRoot, files, isCancelled = () => false
     async relink(id, file) {
       await load();
       const old = get(id);
-      const ref = await fingerprintOriginal(file, isCancelled);
+      const ref = await fingerprintOriginal(file, isCancelled, MAX_LINKED_SOURCE_BYTES);
       if (ref.identity.size !== old.identity.size || ref.hash !== old.hash) throw Error('The selected video does not match the original.');
       const entry = {...old, ...ref, name:path.basename(file)};
       await set(entry);

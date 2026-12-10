@@ -2,7 +2,7 @@
 import {Input,BlobSource,MP4,QTFF,CanvasSink,Conversion,Output,Mp4OutputFormat,BufferTarget,canEncodeVideo,type InputVideoTrack} from 'mediabunny';
 import {isAIEngine} from './core/bundled-models';
 import {analyse,renderPixels,parseRecipe} from './core/engine';
-import {patchMp4CreationDate,readMp4CreationDate,videoExportPlan,videoMetadataTags,videoSize,type VideoExportMode,type VideoInfo} from './core/media';
+import {assertBlobVideoSource,patchMp4CreationDate,readMp4CreationDate,videoExportPlan,videoMetadataTags,videoSize,type VideoExportMode,type VideoInfo} from './core/media';
 import {assertVideoBytes,assertVideoDuration,assertVideoFrame,classifyMediaFailure,currentMediaPlatform,isMediaPlatform,PlatformLimitError,type MediaPlatform} from './core/platform-limits';
 import {fitColour,colourHistogram,colourAt,applyColour,sampleTimes,bracket,type ColourNode} from './core/video-colour';
 import {hasHdrTransfer,hasDolbyVisionMetadata,isDolbyVisionCodec} from './core/video-hdr';
@@ -62,7 +62,8 @@ ctx.onmessage=async({data})=>{
   if(type==='load'){
    generation=gen;lastRequest++;nodes.clear();pendingNodes.clear();const deadline=Date.now()+45000;const previous=input,pending=conversion;input=undefined;validateDesktopSource=undefined;desktopSourceChanged=undefined;track=undefined;pixels=undefined;info=undefined;sink=undefined;frameTime=-1;start=0;if(pending)await bounded(pending.cancel(),10000,'Video export cancellation timed out.').catch(()=>{});previous?.dispose();if(gen!==generation)return;
    const desktopSource:DesktopVideoSource|undefined=data.desktopSource;
-   assertVideoBytes((desktopSource??data.blob).size,platform);
+   const windowsLinked=platform==='desktop'&&desktopSource?.windowsLinkedLimits===true;
+   assertVideoBytes((desktopSource??data.blob).size,platform,windowsLinked);
    const local=desktopSource?desktopIO.source(desktopSource,()=>checkLoad(gen)):undefined;
    desktopSourceChanged=local?.wasChanged;
    const metadataSource=local?.metadata??data.blob;
@@ -70,7 +71,7 @@ ctx.onmessage=async({data})=>{
    const video=await readLoad(opened.getPrimaryVideoTrack(),deadline);checkLoad(gen);if(!video)throw new PlatformLimitError('unreadable',platform);
    const duration=await readLoad(opened.computeDuration(),deadline);checkLoad(gen);
    const width=await readLoad(video.getDisplayWidth(),deadline),height=await readLoad(video.getDisplayHeight(),deadline);checkLoad(gen);
-   assertVideoDuration(duration,platform);
+   assertVideoDuration(duration,platform,windowsLinked);
    assertVideoFrame(width,height,platform);
    if(typeof VideoDecoder==='undefined')throw new Error('This browser cannot decode video for editing. Try a recent Chrome/Edge browser or the Android app.');
    const colorSpace=await readLoad(video.getColorSpace(),deadline);
@@ -88,6 +89,7 @@ ctx.onmessage=async({data})=>{
    let creationDate:Date|undefined;try{if(deadline-Date.now()>5000)creationDate=await bounded(readMp4CreationDate(metadataSource),5000,'Video date metadata timed out.');}catch(error){console.error(error);}checkLoad(gen);
    const codec=await readLoad(video.getCodec(),deadline),hasAudio=!!(await readLoad(opened.getPrimaryAudioTrack(),deadline));checkLoad(gen);
    const metadata:VideoInfo={duration:Math.max(.001,duration-first),codec:codec??'unknown',hasAudio,outputWidth,outputHeight,frameRate:Math.min(30,Math.max(1,stats.averagePacketRate||30)),sourceWidth:width,sourceHeight:height,sourceFrameRate:Math.max(1,stats.averagePacketRate||30),...(creationDate?{creationDate}:{})};
+   if(windowsLinked)metadata.windowsLinkedSource={size:desktopSource.size,duration};
    const [previewWidth,previewHeight]=videoSize(width,height,960,540);
    const reader=new CanvasSink(video,{width:previewWidth,height:previewHeight,fit:'fill',poolSize:1});
    const wrapped=await readLoad(reader.getCanvas(first),deadline,true);checkLoad(gen);if(!wrapped)throw new Error('Could not decode the first video frame.');
@@ -125,9 +127,10 @@ ctx.onmessage=async({data})=>{
     if(gen!==generation||!input||!track||!info)return;
    }
    if(conversion?.state==='executing')throw new Error('A video export is already running.');
+   if(!desktopOutput)assertBlobVideoSource(info,platform);
    const validateSource=validateDesktopSource;
    if(validateSource){await validateSource();if(gen!==generation||!input||!track||!info)return;}
-   const recipe:Recipe=ensureRecipe(data.recipe),mode:VideoExportMode=data.exportMode==='source'?'source':'compatible',exportPlan=videoExportPlan({...info,hasAudio:info.hasAudio&&data.keepAudio!==false},mode,platform);
+   const recipe:Recipe=ensureRecipe(data.recipe),mode:VideoExportMode=data.exportMode==='source'?'source':'compatible',exportPlan=videoExportPlan({...info,hasAudio:info.hasAudio&&data.keepAudio!==false},mode,platform,desktopOutput?'disk':'blob');
    if(!exportPlan.supported)throw new PlatformLimitError('too-large',platform,{unit:'bytes',actual:exportPlan.estimatedBytes,limit:exportPlan.maxOutputBytes});
    if(!(await canEncodeVideo('avc',{width:exportPlan.width,height:exportPlan.height,bitrate:exportPlan.bitrate,frameRate:exportPlan.frameRate??info.sourceFrameRate??info.frameRate})))throw new Error(`This device cannot encode H.264 at the requested resolution, frame rate and quality. Choose compatible quality or use a device that supports this export.`);
    const times=timesFor(recipe,info.duration),plan:ColourNode[]=[];
