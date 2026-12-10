@@ -15,6 +15,9 @@ import {currentBrowserDevice,getWebInstallState,promptWebInstall,subscribeWebIns
 const modelSizes:Record<BundledModelId,string>={wwe:'0.9 MB',fivea:'81 KB',shallow:'230 KB'};
 const models:[OfflineModel,string,string][]=BUNDLED_MODEL_IDS.map(id=>[id,BUNDLED_MODELS[id].label,modelSizes[id]]);
 const iosDownload=import.meta.env.VITE_IOS_IPA_URL?.trim();
+const desktopWinSetup='https://github.com/fishese/clearwater/releases/download/desktop-v1.0.17/ClearWater-Setup-1.0.17-x64.exe';
+const desktopWinPortable='https://github.com/fishese/clearwater/releases/download/desktop-v1.0.17/ClearWater-Portable-1.0.17-x64.exe';
+const desktopMacDmg='https://github.com/fishese/clearwater/releases/download/desktop-v1.0.17/ClearWater-1.0.17-arm64.dmg';
 function formatModelSize(bytes:number){return bytes>=1024*1024?`${(bytes/1024/1024).toFixed(1)} MB`:`${Math.max(1,Math.round(bytes/1024))} KB`;}
 export default function Settings({onClose,parentAbout,onRestoreCamera,onRestoreIOSCaptures,onDeleteIOSCaptures,restoringCamera=false,savedModels=[],activeCustomModel=null,onAddCustomModel,onRenameCustomModel,onDeleteCustomModel}:{onClose:()=>void;parentAbout:boolean;onRestoreCamera?:()=>void;onRestoreIOSCaptures?:()=>void;onDeleteIOSCaptures?:()=>void;restoringCamera?:boolean;savedModels?:SavedCustomModel[];activeCustomModel?:CustomModel|null;onAddCustomModel?:()=>void;onRenameCustomModel?:(id:string,name:string)=>Promise<void>|void;onDeleteCustomModel?:(id:string)=>Promise<void>|void}){
  useLanguage();
@@ -54,6 +57,9 @@ export default function Settings({onClose,parentAbout,onRestoreCamera,onRestoreI
    {installState!=='installed'&&<button className="button primary" type="button" onClick={installWebApp}>{t('Install web app')}</button>}
    <a className="button secondary" href="https://github.com/fishese/clearwater/releases/latest/download/clearwater-release.apk">{t('Install Android (APK)')}</a>
    {iosDownload?<a className="button secondary" href={iosDownload}>{t('Unsigned sideload IPA')}</a>:<span className="about-ios" aria-disabled="true">{t('Unsigned sideload IPA')} · {t('Not published yet')}</span>}
+   <a className="button secondary" href={desktopWinSetup}>{t('Windows installer (x64)')}</a>
+   <a className="button secondary" href={desktopWinPortable}>{t('Windows portable (x64)')}</a>
+   <a className="button secondary" href={desktopMacDmg}>{t('macOS Apple Silicon (DMG)')}</a>
    <a href="https://github.com/fishese/clearwater/releases/latest" target="_blank" rel="noreferrer">{t('Release notes')}</a>
   </div>
    {showInstallInstructions&&installState!=='installed'&&<p role="status">{device==='ios'?t('Use Share to add this page to your Home Screen. If unavailable, open it in Safari.'):device==='desktop'&&/Macintosh.*Safari/i.test(navigator.userAgent)&&!/Chrome|Chromium|Edg|OPR/i.test(navigator.userAgent)?t('In Safari, choose File > Add to Dock.'):t('Use your browser menu to install this site or add it to your Home Screen.')}</p>}

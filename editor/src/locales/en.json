@@ -913,5 +913,14 @@
   "Exported with metadata notes": "Exported with metadata notes",
   "Free": "Free",
   "Original": "Original",
-  "Aspect ratio": "Aspect ratio"
+  "Aspect ratio": "Aspect ratio",
+  "Download Windows installer": "Download Windows installer",
+  "Windows portable": "Windows portable",
+  "Download macOS (Apple Silicon)": "Download macOS (Apple Silicon)",
+  "Desktop release notes": "Desktop release notes",
+  "Desktop preview · Unsigned": "Desktop preview · Unsigned",
+  "The Windows and macOS apps include all supplied models offline and support linked videos up to 1 GiB / 15 minutes. Windows SmartScreen or macOS Gatekeeper may warn because these builds are unsigned. The macOS build has not been tested on physical hardware yet.": "The Windows and macOS apps include all supplied models offline and support linked videos up to 1 GiB / 15 minutes. Windows SmartScreen or macOS Gatekeeper may warn because these builds are unsigned. The macOS build has not been tested on physical hardware yet.",
+  "Windows installer (x64)": "Windows installer (x64)",
+  "Windows portable (x64)": "Windows portable (x64)",
+  "macOS Apple Silicon (DMG)": "macOS Apple Silicon (DMG)"
 }

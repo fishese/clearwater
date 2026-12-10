@@ -913,5 +913,14 @@
   "Exported with metadata notes": "メタデータの注意点付きで書き出しました",
   "Free": "自由",
   "Original": "元の比率",
-  "Aspect ratio": "縦横比"
+  "Aspect ratio": "縦横比",
+  "Download Windows installer": "Windows インストーラーをダウンロード",
+  "Windows portable": "Windows ポータブル版",
+  "Download macOS (Apple Silicon)": "macOS (Apple Silicon) をダウンロード",
+  "Desktop release notes": "デスクトップ版リリースノート",
+  "Desktop preview · Unsigned": "デスクトッププレビュー · 未署名",
+  "The Windows and macOS apps include all supplied models offline and support linked videos up to 1 GiB / 15 minutes. Windows SmartScreen or macOS Gatekeeper may warn because these builds are unsigned. The macOS build has not been tested on physical hardware yet.": "Windows および macOS 版にはすべての付属モデルがオフラインで含まれ、最大 1 GiB・15 分のリンク動画に対応します。未署名ビルドのため Windows SmartScreen や macOS Gatekeeper の警告が表示される場合があります。macOS 版は実機で未テストです。",
+  "Windows installer (x64)": "Windows インストーラー (x64)",
+  "Windows portable (x64)": "Windows ポータブル版 (x64)",
+  "macOS Apple Silicon (DMG)": "macOS Apple Silicon (DMG)"
 }

@@ -913,5 +913,14 @@
   "Exported with metadata notes": "已輸出（附中繼資料提示）",
   "Free": "自由",
   "Original": "原比例",
-  "Aspect ratio": "長寬比"
+  "Aspect ratio": "長寬比",
+  "Download Windows installer": "下載 Windows 安裝程式",
+  "Windows portable": "Windows 便攜版",
+  "Download macOS (Apple Silicon)": "下載 macOS (Apple Silicon)",
+  "Desktop release notes": "桌面版發行說明",
+  "Desktop preview · Unsigned": "桌面預覽版 · 未經簽署",
+  "The Windows and macOS apps include all supplied models offline and support linked videos up to 1 GiB / 15 minutes. Windows SmartScreen or macOS Gatekeeper may warn because these builds are unsigned. The macOS build has not been tested on physical hardware yet.": "Windows 及 macOS 桌面版已離線內置所有附設模型，並支援開啟最多 1 GiB 及 15 分鐘的連結影片。由於這些版本未經簽署，Windows SmartScreen 或 macOS Gatekeeper 可能會顯示警告。macOS 版本尚未於實體裝置測試。",
+  "Windows installer (x64)": "Windows 安裝程式 (x64)",
+  "Windows portable (x64)": "Windows 便攜版 (x64)",
+  "macOS Apple Silicon (DMG)": "macOS Apple Silicon (DMG)"
 }
