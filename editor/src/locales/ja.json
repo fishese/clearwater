@@ -922,5 +922,18 @@
   "The Windows and macOS apps include all supplied models offline and support linked videos up to 1 GiB / 15 minutes. Windows SmartScreen or macOS Gatekeeper may warn because these builds are unsigned. The macOS build has not been tested on physical hardware yet.": "Windows および macOS 版にはすべての付属モデルがオフラインで含まれ、最大 1 GiB・15 分のリンク動画に対応します。未署名ビルドのため Windows SmartScreen や macOS Gatekeeper の警告が表示される場合があります。macOS 版は実機で未テストです。",
   "Windows installer (x64)": "Windows インストーラー (x64)",
   "Windows portable (x64)": "Windows ポータブル版 (x64)",
-  "macOS Apple Silicon (DMG)": "macOS Apple Silicon (DMG)"
+  "macOS Apple Silicon (DMG)": "macOS Apple Silicon (DMG)",
+  "Retry": "再試行",
+  "Choose another model": "別のモデルを選択",
+  "Use Balanced": "バランス補正を使う",
+  "This edit needs its custom model.": "この編集には対応するカスタムモデルが必要です。",
+  "Updating preview…": "プレビューを更新中…",
+  "Stop processing and close?": "処理を中止して閉じますか？",
+  "Close and discard this ZIP?": "この ZIP を破棄して閉じますか？",
+  "Stop processing photos?": "写真の処理を中止しますか？",
+  "Batch cancelled.": "一括処理をキャンセルしました。",
+  "Keep photo metadata": "写真のメタデータを保持",
+  "{0} succeeded · {1} failed · {2} skipped · {3} remaining": "成功 {0} 枚 · 失敗 {1} 枚 · スキップ {2} 枚 · 残り {3} 枚",
+  "Retry failed photos": "失敗した写真を再処理",
+  "Go back": "戻る"
 }

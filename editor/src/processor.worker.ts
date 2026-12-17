@@ -81,8 +81,9 @@ ctx.onmessage=async({data})=>{
   if(type==='render'||type==='enhance'||type==='finish')latestPreviewRequest=request;
   try {
     if(type==='custom-model') {
-      customTask=customTask.catch(()=>{}).then(async()=>{const {loadCustomModel}=await import('./models');customModel=await loadCustomModel(data);fields.delete('wave');return customModel;});
-      const config=await customTask;if(!data.silent)send({type:'custom-ready',gen,config,restore:data.restore===true});
+      const attempt=customTask.then(async()=>{const {loadCustomModel}=await import('./models');customModel=await loadCustomModel(data);fields.delete('wave');return customModel;});
+      customTask=attempt.catch(()=>{});
+      const config=await attempt;if(!data.silent)send({type:'custom-ready',gen,request,config,restore:data.restore===true});
     } else if(type==='load') {
       generation=gen;latestPreviewRequest=0;decoding?.abort();decoding=new AbortController();
       source?.close();source=null;pixels=null;sourceFile=null;sourceInfo=null;fields=new Map();followUpSuggestions.clear();
@@ -200,7 +201,7 @@ ctx.onmessage=async({data})=>{
       const blobOptions:{type:string;quality?:number}={type:data.format==='png'?'image/png':'image/jpeg'};
       if(data.format!=='png')blobOptions.quality=data.jpegQuality===0.99?0.99:0.95;
       const rendered=await canvas.convertToBlob(blobOptions);
-      const result=data.keepMetadata!==false&&originalFile?await preservePhotoMetadata(originalFile,rendered,crop.width,crop.height):{blob:rendered};
+      const result=data.keepMetadata!==false&&originalFile?await preservePhotoMetadata(originalFile,rendered,crop.width,crop.height,data.keepLocation!==false):{blob:rendered};
       if(gen!==generation)throw new Error('Export cancelled.');
       send({type:'exported',gen,request,blob:result.blob,metadataWarning:result.warning&&data.batchDiagnostic===true&&'diagnostic' in result&&result.diagnostic?`${result.warning} (${result.diagnostic})`:result.warning});
       }finally{canvas.width=1;canvas.height=1;strip.width=1;}

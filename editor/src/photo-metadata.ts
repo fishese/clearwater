@@ -128,11 +128,11 @@ async function rawPngExif(source:Blob|Uint8Array):Promise<{tiff?:Uint8Array;comm
  }catch{return {comment:false};}
 }
 
-export async function readPhotoExif(source:Blob|Uint8Array,width:number,height:number):Promise<{exif?:Uint8Array;warning?:string;diagnostic?:string}> {
+export async function readPhotoExif(source:Blob|Uint8Array,width:number,height:number,keepLocation=true):Promise<{exif?:Uint8Array;warning?:string;diagnostic?:string}> {
  let phase='parse';
  try{
   const options={translateKeys:false,translateValues:false,reviveValues:false,mergeOutput:false,sanitize:false,
-   ifd0:{pick:[...ifd0Tags]},exif:{pick:Object.keys(piexif.TAGS.Exif).map(Number).filter(tag=>!excludedExif.has(tag))},gps:{pick:Object.keys(piexif.TAGS.GPS).map(Number)},
+   ifd0:{pick:[...ifd0Tags]},exif:{pick:Object.keys(piexif.TAGS.Exif).map(Number).filter(tag=>!excludedExif.has(tag))},gps:keepLocation?{pick:Object.keys(piexif.TAGS.GPS).map(Number)}:false,
    ifd1:false,interop:false,makerNote:false,userComment:true,xmp:false,icc:false,iptc:false,jfif:false,ihdr:false,silentErrors:false};
   const pngExif=await rawPngExif(source);
   if(pngExif&&!pngExif.tiff)return pngExif.comment===false?{warning,diagnostic:'CW/meta/parse'}:{};
@@ -148,6 +148,7 @@ export async function readPhotoExif(source:Blob|Uint8Array,width:number,height:n
   const invalidCoordinate=[2,4].find(tag=>{const value=parsed.gps?.[tag];if(value===undefined||value===null)return false;try{valueFor(value,'Rational');return false;}catch{return true;}});
   if(invalidCoordinate!==undefined){skipped=true;diagnostic=`CW/meta/tag/GPS/${invalidCoordinate}`;}
   for(const [block,target] of [['ifd0','0th'],['exif','Exif'],['gps','GPS']]){
+   if(target==='GPS'&&!keepLocation)continue;
    for(const [key,parsedValue] of Object.entries(parsed[block]??{})){
     if(block==='exif'&&Number(key)===37510&&userComment===false)continue;
     const value=block==='exif'&&Number(key)===37510&&userComment!==undefined?userComment:parsedValue;
@@ -179,8 +180,8 @@ export function crc32(data:Uint8Array):number {
  for(const byte of data){crc^=byte;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
  return (crc^0xffffffff)>>>0;
 }
-export async function preservePhotoMetadata(source:Blob,rendered:Blob,width:number,height:number):Promise<{blob:Blob;warning?:string;diagnostic?:string}> {
- const result=await readPhotoExif(source,width,height);
+export async function preservePhotoMetadata(source:Blob,rendered:Blob,width:number,height:number,keepLocation=true):Promise<{blob:Blob;warning?:string;diagnostic?:string}> {
+ const result=await readPhotoExif(source,width,height,keepLocation);
  if(!result.exif)return {blob:rendered,warning:result.warning,diagnostic:result.diagnostic};
  try{
   const header=new Uint8Array(await rendered.slice(0,33).arrayBuffer());

@@ -9,7 +9,7 @@ import {mediaLimit} from './core/media';
 /** A separate worker owns the batch so it cannot supersede the open editor. */
 export interface BatchPhotoOptions {
   engine:Recipe['engine']; hints:Hints; balancedAfterAI:boolean; autoEnhance:boolean;
-  format:'jpg'|'png'; jpegQuality:.95|.99; keepMetadata:boolean;
+  format:'jpg'|'png'; jpegQuality:.95|.99; keepMetadata:boolean; keepLocation?:boolean;
   resolution:PhotoResolution; device:PhotoDevice; platform:MediaPlatform;
   custom?:{file:Blob;config:CustomModel};
 }
@@ -85,7 +85,7 @@ export class BatchPhotoProcessor {
       if(!result.enhancement)throw new Error('Auto enhance did not return settings.');
       recipe.enhancement={...result.enhancement,autoApplied:true};
     }
-    const result=await this.waitFor({type:'export',gen,request:++this.request,recipe,format:options.format,jpegQuality:options.jpegQuality,keepMetadata:options.keepMetadata,platform:options.platform},'exported',progress);
+    const result=await this.waitFor({type:'export',gen,request:++this.request,recipe,format:options.format,jpegQuality:options.jpegQuality,keepMetadata:options.keepMetadata,keepLocation:options.keepLocation,platform:options.platform},'exported',progress);
     if(!result.blob?.size)throw new Error('The photo export was empty.');
     return {blob:result.blob,recipe,metadataWarning:result.metadataWarning};
     }finally{this.busy=false;}

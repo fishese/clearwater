@@ -58,14 +58,14 @@ try{
   await dialog.getByRole('alert').getByText('The photo processing worker stopped.',{exact:false}).waitFor();
   await process.waitFor({state:'visible'});
   assert.equal(await process.isEnabled(),true,'batch is no longer running');
-  if(completed)await dialog.getByText(`Processed ${completed} photos.`,{exact:true}).waitFor();
+  await dialog.getByText(`${completed} succeeded · 1 failed · ${2-completed} skipped · 0 remaining`,{exact:true}).waitFor();
  }
  // Initialization failure must stop before another photo is posted.
  await reset(1);await process.click();await stopped(0);
  assert.equal(await page.evaluate(()=>window.__batchFault.loads),1);
  assert.equal(await download.count(),0);
  // Retry in the same dialog creates a fresh worker and processes every photo.
- await reset(0);await process.click();await dialog.getByText('Processed 3 photos.',{exact:true}).waitFor({timeout:90000});
+ await reset(0);await process.click();await dialog.getByText('3 succeeded · 0 failed · 0 skipped · 0 remaining',{exact:true}).waitFor({timeout:90000});
  assert.deepEqual(await zipNames(),['one-restore.jpg','two-restore.jpg','three-restore.jpg']);
  assert.equal(await dialog.getByRole('alert').count(),0);
  assert.equal(await page.evaluate(()=>window.__batchFault.workers),2);
@@ -73,6 +73,10 @@ try{
  await reset(2);await process.click();await stopped(1);
  assert.equal(await page.evaluate(()=>window.__batchFault.loads),2);
  assert.deepEqual(await zipNames(),['one-restore.jpg']);
+ await reset(0);await dialog.getByRole('button',{name:'Retry failed photos'}).click();
+ await dialog.getByText('2 succeeded · 0 failed · 1 skipped · 0 remaining').waitFor();
+ assert.equal(await page.evaluate(()=>window.__batchFault.loads),1);
+ assert.deepEqual(await zipNames(),['one-restore.jpg','two-restore.jpg']);
  // Folder output also remains present and later items are not processed.
  await dialog.getByLabel('Selected folder').check();await reset(2);
  await dialog.getByRole('button',{name:'Choose folder and process'}).click();
@@ -85,9 +89,10 @@ try{
  // Cancellation still discards ZIP work, and does not poison a new retry.
  await dialog.getByLabel('ZIP file',{exact:true}).check();await reset(0,true);await process.click();
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
- await dialog.getByText('Batch cancelled. No ZIP was created.',{exact:true}).waitFor();
+ await dialog.getByRole('alertdialog').getByRole('button',{name:'Cancel',exact:true}).click();
+ await dialog.getByText('Batch cancelled.',{exact:true}).waitFor();
  assert.equal(await download.count(),0);
- await reset(0);await process.click();await dialog.getByText('Processed 3 photos.',{exact:true}).waitFor({timeout:90000});
+ await reset(0);await process.click();await dialog.getByText('3 succeeded · 0 failed · 0 skipped · 0 remaining',{exact:true}).waitFor({timeout:90000});
  assert.deepEqual(await zipNames(),['one-restore.jpg','two-restore.jpg','three-restore.jpg']);
  console.log('PASS batch terminal failure, partial ZIP/folder retention, cancellation and fresh retry');
  await context.close();

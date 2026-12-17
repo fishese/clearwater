@@ -28,6 +28,8 @@ describe('photo EXIF preservation',()=>{
   const result=await readPhotoExif(input,32,64);expect(result.warning).toContain('could not be preserved');expect(result.diagnostic).toBe('CW/meta/tag/GPS/2');
   const output=piexif.load(binary(result.exif!));expect(output['0th'][271]).toBe('Test Camera');expect(output.Exif[36867]).toBe('2026:10:01 12:34:56');
   for(const tag of [1,2,3,4])expect(output.GPS[tag]).toBeUndefined();
+  const excluded=await readPhotoExif(input,32,64,false);
+  expect(excluded.warning).toBeUndefined();expect(piexif.load(binary(excluded.exif!)).GPS).toEqual({});
  });
  it('preserves capture dates, camera, author, rational settings and southern/western GPS; fixes rotation/dimensions and drops MakerNote/thumbnail',async()=>{
   const result=await readPhotoExif(fixture(),32,64);expect(result.warning).toBeUndefined();expect(result.exif).toBeDefined();
@@ -61,6 +63,24 @@ describe('photo EXIF preservation',()=>{
    expect(output.Exif[37510]).toBe(comment);expect(output['0th'][271]).toBe('Test Camera');
    expect(output['0th'][274]).toBe(1);expect(output.Exif[40962]).toBe(48);expect(output.Exif[40963]).toBe(24);
    expect(output.GPS[1]).toBe('S');expect(output.GPS[3]).toBe('W');
+  }
+ });
+ it('omits the entire GPS directory in JPEG and PNG exports while preserving other EXIF',async()=>{
+  const original=new Blob([fixture()]);
+  const originalPng=await preservePhotoMetadata(original,new Blob([png()],{type:'image/png'}),32,64);
+  for(const source of [original,originalPng.blob]){
+   for(const format of ['image/jpeg','image/png']){
+    const rendered=new Blob([format==='image/jpeg'?jpeg():png()],{type:format});
+    const result=await preservePhotoMetadata(source,rendered,48,24,false);
+    expect(result.warning).toBeUndefined();
+    const output=await parse(new Uint8Array(await result.blob.arrayBuffer()));
+    expect(output.Make).toBe('Test Camera');expect(output.DateTimeOriginal).toBeInstanceOf(Date);
+    expect(output.ExifImageWidth).toBe(48);expect(output.ExifImageHeight).toBe(24);
+    expect(output.latitude).toBeUndefined();expect(output.longitude).toBeUndefined();
+    const exif=await readPhotoExif(result.blob,48,24);
+    const directories=piexif.load(binary(exif.exif!));
+    expect(directories['0th'][34853]).toBeUndefined();expect(directories.GPS).toEqual({});
+   }
   }
  });
  it('finds PNG comments after large image chunks',async()=>{
@@ -126,6 +146,10 @@ describe('photo EXIF preservation',()=>{
   const result=await preservePhotoMetadata(new Blob([heif],{type:'image/heic'}),new Blob([jpeg()],{type:'image/jpeg'}),64,32);
   expect(result.warning).toBeUndefined();const output=await parse(new Uint8Array(await result.blob.arrayBuffer()));
   expect(output.Make).toBe('HEIF test camera');expect(output.latitude).toBeCloseTo(1+2/60+3/3600,7);
+  const excluded=await readPhotoExif(heif,64,32,false);
+  expect(excluded.warning).toBeUndefined();
+  const directories=piexif.load(binary(excluded.exif!));
+  expect(directories['0th'][271]).toBe('HEIF test camera');expect(directories.GPS).toEqual({});
  });
  it('inserts JPEG APP1 without modifying encoded pixels and supports JPEG to PNG to JPEG metadata',async()=>{
   const original=new Blob([fixture()]),rendered=new Blob([jpeg()],{type:'image/jpeg'});

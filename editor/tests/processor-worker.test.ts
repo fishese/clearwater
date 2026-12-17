@@ -1,4 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
+import piexif from 'piexifjs';
 import {analyse,makeRecipe,renderPixels} from '../src/core/engine';
 import {DEFAULT_ENHANCEMENT} from '../src/core/types';
 import {suggestEnhancement} from '../src/core/enhancement';
@@ -118,6 +119,36 @@ describe('photo processor request sequencing',()=>{
   expect(FakeCanvas.lastBlobOptions).toEqual({type:'image/jpeg',quality:.99});
   await handler({data:{type:'export',gen:1,request:2,recipe,format:'jpg',keepMetadata:false}});
   expect(FakeCanvas.lastBlobOptions).toEqual({type:'image/jpeg',quality:.95});
+ });
+
+ it('applies the location setting to the exported blob and preserves GPS when omitted',async()=>{
+  const messages:Record<string,unknown>[]=[];
+  const scope={postMessage:(message:Record<string,unknown>)=>messages.push(message)};
+  const jpeg='\xff\xd8\xff\xda\x00\x02\xff\xd9';
+  const toBlob=(value:string)=>new Blob([Uint8Array.from(value,c=>c.charCodeAt(0))],{type:'image/jpeg'});
+  class JpegCanvas extends FakeCanvas {
+   override convertToBlob(){return Promise.resolve(toBlob(jpeg));}
+  }
+  class Reader {
+   result:ArrayBuffer|null=null;onloadend?:()=>void;onload?:()=>void;
+   readAsArrayBuffer(blob:Blob){void blob.arrayBuffer().then(result=>{this.result=result;this.onload?.();this.onloadend?.();});}
+  }
+  vi.stubGlobal('self',scope);vi.stubGlobal('OffscreenCanvas',JpegCanvas);vi.stubGlobal('ImageData',FakeImageData);vi.stubGlobal('FileReader',Reader);
+  await import('../src/processor.worker');
+  const handler=(scope as unknown as {onmessage:(event:{data:Record<string,unknown>})=>Promise<void>}).onmessage;
+  const exif=piexif.dump({'0th':{271:'Test camera'},GPS:{1:'N',2:[[1,1],[2,1],[3,1]],3:'E',4:[[4,1],[5,1],[6,1]]}});
+  await handler({data:{type:'load',gen:1,blob:toBlob(piexif.insert(exif,jpeg))}});
+  const recipe=makeRecipe(analyse(new Uint8ClampedArray([40,80,120,255]),1,1));
+  for(const [request,keepLocation] of [[1,false],[2,undefined]] as const){
+   await handler({data:{type:'export',gen:1,request,recipe,format:'jpg',keepMetadata:true,keepLocation}});
+   const result=messages.find(message=>message.type==='exported'&&message.request===request);
+   expect(result?.metadataWarning).toBeUndefined();
+   const encoded=new Uint8Array(await (result?.blob as Blob).arrayBuffer());
+   const directories=piexif.load(Array.from(encoded,byte=>String.fromCharCode(byte)).join(''));
+   expect(directories['0th'][271]).toBe('Test camera');
+   if(keepLocation===false)expect(directories.GPS).toEqual({});
+   else expect(directories.GPS[1]).toBe('N');
+  }
  });
 
  it('does not let an older photo export close the newly selected photo export bitmap',async()=>{

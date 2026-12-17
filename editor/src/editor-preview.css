@@ -32,8 +32,8 @@
 .batch-dialog{position:relative;width:min(540px,94vw);max-height:90dvh;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:18px;text-align:left}
 .batch-dialog h2{font-family:inherit;font-size:20px}.batch-dialog p,.batch-dialog small{font-size:12px;line-height:1.45;color:#abc0ba}
 .batch-heading{align-self:stretch;padding-right:44px}.batch-heading h2{min-width:0;margin:0}.batch-heading .batch-close{position:absolute;top:4px;right:4px;width:44px;min-height:44px;border:0;border-radius:6px;background:transparent;color:inherit;font-size:26px;line-height:1;cursor:pointer}.batch-heading .batch-close:hover{background:#ffffff12}.batch-heading .batch-close:focus-visible{outline:2px solid var(--jade);outline-offset:-2px}
-.batch-dialog>fieldset,.batch-dialog details{display:grid;gap:10px;border:0;padding:0;margin:0;min-width:0}
-.batch-dialog>fieldset>label,.batch-dialog details>label{display:grid;gap:5px;font-size:12px}.batch-dialog select,.batch-dialog input[type=number]{width:100%;min-height:44px;background:#17262a;color:inherit;border:1px solid #34494d;border-radius:5px;padding:0 8px}
+.batch-content>fieldset,.batch-dialog details{display:grid;gap:10px;border:0;padding:0;margin:0;min-width:0}
+.batch-content>fieldset>label,.batch-dialog details>label{display:grid;gap:5px;font-size:12px}.batch-dialog select,.batch-dialog input[type=number]{width:100%;min-height:44px;background:#17262a;color:inherit;border:1px solid #34494d;border-radius:5px;padding:0 8px}
 .batch-dialog .batch-check,.batch-output label{display:flex;gap:8px;align-items:center;min-height:36px}.batch-dialog input[type=checkbox],.batch-dialog input[type=radio]{width:20px;height:20px;accent-color:var(--jade)}
 .batch-selection{display:grid;gap:8px}.batch-selection>div:first-child{display:flex;align-items:center;gap:14px}.batch-selection>div:first-child button{min-height:44px}.batch-selection .button{width:max-content;min-height:44px}.batch-selection .button input{position:absolute;width:1px;height:1px;opacity:0}
 .batch-picker-actions{display:flex;gap:8px;flex-wrap:wrap}
@@ -68,3 +68,11 @@
   .editor-preview .compact-controls .group-content .range-field:not(.vertical-range) .range-native{position:relative;grid-column:1;grid-row:2;width:100%;height:44px;padding:0;margin:0;opacity:.001;pointer-events:none;appearance:none;background:transparent;border:0;overflow:visible;clip:auto;clip-path:none;white-space:normal}
   .editor-preview .compact-controls .group-content .range-field:not(.vertical-range):focus-within .range-track{outline:2px solid var(--jade);outline-offset:2px;border-radius:5px}
 }
+
+.batch-content{display:grid;gap:10px}
+.batch-actions,.batch-confirm>div{display:flex;gap:8px;flex-wrap:wrap}
+.batch-dialog .batch-check,.batch-dialog .batch-output label{min-height:44px}
+.batch-dialog :focus-visible,.batch-selection .button:focus-within{outline:2px solid var(--jade);outline-offset:2px}
+.batch-confirm{display:grid;gap:16px;padding:8px}
+.batch-content[inert]{display:none}
+@media(max-width:650px),(max-height:480px){.batch-actions,.batch-save{position:sticky;bottom:0;background:#17262a;padding:8px 0;z-index:1}.batch-actions .button,.batch-save .button{flex:1}.batch-content:has(.batch-save) .batch-actions{position:static}.batch-dialog{scroll-padding-block-end:70px}}

@@ -26,16 +26,18 @@ describe('batch photo processing',()=>{
     const worker=new FakeWorker(),processor=new BatchPhotoProcessor(worker as unknown as Worker);
     const file=new File(['first'],'a.jpg',{type:'image/jpeg'});
     const first=await processor.process(file,options);
-    const second=await processor.process(new File(['second'],'b.jpg',{type:'image/jpeg'}),options);
+    const second=await processor.process(new File(['second'],'b.jpg',{type:'image/jpeg'}),{...options,keepLocation:false});
     expect(worker.messages.map(m=>m.type)).toEqual(['load','enhance','export','load','enhance','export']);
     expect(worker.messages.filter(m=>m.type==='load').map(m=>m.gen)).toEqual([1,2]);
     expect(worker.closedImages).toBe(2);
     expect(first.recipe.hints).toEqual(options.hints);
     expect(first.recipe.enhancement?.autoApplied).toBe(true);
     expect(second.blob.type).toBe('image/jpeg');
-    const firstExport=worker.messages.find(m=>m.type==='export')!;
+    const [firstExport,secondExport]=worker.messages.filter(m=>m.type==='export');
     expect((firstExport.recipe as typeof first.recipe).enhancement).toEqual(first.recipe.enhancement);
     expect(firstExport.keepMetadata).toBe(true);
+    expect(firstExport.keepLocation).toBeUndefined();
+    expect(secondExport).toMatchObject({keepMetadata:true,keepLocation:false});
     processor.close();expect(worker.terminated).toBe(true);
   });
   it('does not add a Balanced follow-up to an AI model unless selected',async()=>{

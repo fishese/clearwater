@@ -8,6 +8,23 @@ const browser=await chromium.launch({channel:'msedge',headless:true});
 try {
  const context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));
+ await page.addInitScript(()=>{
+   window.modelCommands=0;
+   const post=Worker.prototype.postMessage;
+   Worker.prototype.postMessage=function(data,...args){
+     if(data.type==='custom-model')window.modelCommands++;
+     return post.call(this,data,...args);
+   };
+   const get=IDBObjectStore.prototype.get;
+   window.modelReads=0;
+   IDBObjectStore.prototype.get=function(key){
+     if(this.name==='models'&&this.transaction.db.name==='clearwater-custom-model'){
+       window.modelReads++;
+       if(sessionStorage.failModelRead)throw new DOMException('Storage unavailable','InvalidStateError');
+     }
+     return get.call(this,key);
+   };
+ });
  await page.goto(url);
  await page.evaluate(async()=>{
   localStorage.clear();
@@ -36,7 +53,7 @@ try {
  const savedOptionValue=await engine.inputValue();
  await page.waitForFunction(async()=>{
   const db=await new Promise((resolve,reject)=>{const request=indexedDB.open('clearwater-custom-model');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
-  const records=await new Promise((resolve,reject)=>{const request=db.transaction('models').objectStore('models').getAll();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});db.close();return records.length===1&&records[0]?.config?.inputRange==='signed'&&records[0]?.blob?.size>0;
+  const saved=await new Promise((resolve,reject)=>{const tx=db.transaction(['model-metadata','models']);const metadata=tx.objectStore('model-metadata').getAll(),blobs=tx.objectStore('models').getAll();tx.oncomplete=()=>resolve(metadata.result.length===1&&blobs.result.length===1&&metadata.result[0].id===blobs.result[0].id&&metadata.result[0].config.inputRange==='signed'&&blobs.result[0].blob.size>0);tx.onerror=()=>reject(tx.error);});db.close();return saved;
  },undefined,{timeout:120000});
  await page.waitForFunction(async()=>{
   const db=await new Promise(resolve=>{const request=indexedDB.open('clearwater-library');request.onsuccess=()=>resolve(request.result);});
@@ -44,8 +61,17 @@ try {
  },undefined,{timeout:120000});
  await page.waitForTimeout(600); // let the debounced recipe write settle before reload
  assert.equal(await page.evaluate(async()=>{const db=await new Promise(resolve=>{const request=indexedDB.open('clearwater-library');request.onsuccess=()=>resolve(request.result);});const rows=await new Promise(resolve=>{const tx=db.transaction(['photos','photo-metadata']),photos=tx.objectStore('photos').getAll(),updates=tx.objectStore('photo-metadata').getAll();tx.oncomplete=()=>resolve(photos.result.map(row=>({...row,...updates.result.find(meta=>meta.id===row.id)})));});db.close();return rows.find(row=>row.file.name==='first.png')?.recipe?.engine;}),'wave','the active Wave recipe has finished persisting before reload');
+ await page.evaluate(()=>{sessionStorage.failModelRead='1';});
  await page.reload();
  {const hint=page.locator('.web-update-hint-ok');if(await hint.isVisible().catch(()=>false))await hint.click();}
+ await page.locator('.research-dialog [role=alert]').waitFor();
+ await page.getByRole('button',{name:'Cancel',exact:true}).click();
+ await page.locator('.preview-recovery').waitFor();
+ assert.equal(await engine.inputValue(),savedOptionValue,'cancelling restore retains the recipe');
+ assert.equal(await page.locator('.top-actions .primary').isDisabled(),true);
+ assert.equal(await page.evaluate(()=>window.modelReads),1,'no automatic read loop');
+ await page.evaluate(()=>delete sessionStorage.failModelRead);
+ await page.locator('.preview-recovery').getByRole('button',{name:'Retry',exact:true}).click();
  await ready();
  await openEngine();
  await page.waitForFunction(expected=>!document.querySelector('.modal-shade')&&document.querySelector('[aria-label="Correction engine"]')?.value===expected,savedOptionValue,{timeout:120000});
@@ -60,6 +86,8 @@ try {
  await page.getByRole('button',{name:'Next photo',exact:true}).click();await ready();
  await page.getByRole('button',{name:'Previous photo',exact:true}).click();await ready();
  assert.equal(await engine.inputValue(),savedOptionValue,'cancelling an invalid replacement keeps the previous model selected');
+
+ assert.equal(await page.evaluate(()=>window.modelCommands),2,'only one restore and one failed replacement across photo switches');
 
  // Loading a saved model must not change a recipe that selected Balanced.
  await engine.selectOption('balanced');
@@ -79,6 +107,13 @@ try {
  });
  await page.reload();
  {const hint=page.locator('.web-update-hint-ok');if(await hint.isVisible().catch(()=>false))await hint.click();}
+ await ready();await openEngine();
+ assert.equal(await engine.inputValue(),'balanced');
+ assert.equal(await page.evaluate(()=>window.modelCommands),0,'Balanced sends no custom model bytes');
+ assert.equal(await page.locator('.research-dialog').count(),0,'unused models are not restored');
+ await engine.selectOption(savedOptionValue);
+ await page.getByRole('alert').waitFor({timeout:120000});
+ await page.getByRole('button',{name:'Retry',exact:true}).click();
  await page.getByRole('alert').waitFor({timeout:120000});
  assert.equal(await page.evaluate(async()=>{
   const db=await new Promise(resolve=>{const request=indexedDB.open('clearwater-custom-model');request.onsuccess=()=>resolve(request.result);});

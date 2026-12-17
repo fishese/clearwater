@@ -5,7 +5,7 @@ import { isAIEngine } from './core/bundled-models';
 import { clamp, makePhotoRecipe, makeVideoRecipe, parseRecipe, suggest } from './core/engine';
 import { DEFAULT_MANUAL,DEFAULT_ENHANCEMENT, type Analysis, type Adjustments, type Hints, type Recipe, type CustomModel } from './core/types';
 import { clearPhotos, deletePhoto, listPhotos, promoteSharedPhotos, savePhoto, listCameraOriginals, removePhotoFromCollection, type StoredPhoto } from './storage';
-import {customModelKey,deleteSavedCustomModel,forgetCustomModel,listSavedCustomModels,loadSavedCustomModelBlob,renameSavedCustomModel,saveCustomModelToLibrary,type SavedCustomModel} from './custom-model-storage';
+import {customModelKey,deleteSavedCustomModel,forgetCustomModel,listSavedCustomModels,renameSavedCustomModel} from './custom-model-storage';
 import {supportsFolder,chooseFolder,restoredName,createUniqueFile,writeFile,type LocalDirectoryHandle} from './file-save';
 import {isAndroid,saveAndroidCameraCapture,replaceAndroidCameraCapture,deleteAndroidCameraCapture,probeAndroidSources,receiveAndroidPhotos,openAndroidPhotoFolder,readAndroidFolderPhoto,cancelAndroidHdrWorkingCopy,listenForAndroidBack,exitAndroidApp,type AndroidPhotoFolder} from './native';
 import {captureFilename} from './core/capture-filename';
@@ -17,7 +17,11 @@ import About from './About';
 import GalleryTile,{type GalleryActions} from './GalleryTile';
 import Settings from './Settings';
 import CaptureRemovalDialog from './CaptureRemovalDialog';
-import BatchDialog from './BatchDialog';
+import {usePreviewWorker} from './use-preview-worker';
+import {useExportSharing} from './use-export-sharing';
+import {useCollectionHistory,type Photo} from './use-collection-history';
+import {useCustomModels} from './use-custom-models';
+import BatchDialog, {type BatchDialogHandle} from './BatchDialog';
 import CropDialog from './CropDialog';
 import {cropBounds,FULL_CROP} from './core/crop';
 import Camera,{type CameraHandle,type CameraSaveResult,type CameraCaptureDetails} from './Camera';
@@ -32,13 +36,13 @@ import {getPlatformCapabilities} from './platform/capabilities';
 import {shareIOSFile} from './platform/ios-media';
 import {acknowledgeIOSCapture,deleteIOSCapture,drainIOSCaptures,getIOSCameraPreferences,isIOSCameraAvailable,listIOSCaptures,readIOSCaptureFile,saveIOSCaptureToPhotos,setIOSCaptureRecipe,setIOSCaptureVisible,shareIOSCapture,toIOSStoredPhotos} from './platform/ios-camera';
 import {videoPreviewPlayhead} from './core/video-preview-playback';
-import {hasPhotoFinishEffect,invalidatePhotoFinish,isValidPhotoFinishSettings} from './core/photo-finish';
+import {hasPhotoFinishEffect,isValidPhotoFinishSettings} from './core/photo-finish';
 import {supportsFileShare,shareExport,isIOSWebBrowser} from './export-share';
 import './editor-preview.css';
+import './editor-feedback.css';
 
 import type {PhotoInfo,PhotoResolution,PhotoDevice} from './core/photo-size';
 
-interface Photo extends StoredPhoto { url:string; past:Recipe[]; future:Recipe[] }
 type FolderBrowser=AndroidPhotoFolder&{index:number;loaded:Map<number,string>};
 type Sample = { name:string; label:string };
 const labelFor=(name:string)=>name.replace(/^IMG_\w+-/,'').replace(/\.[^.]+$/,'');
@@ -144,6 +148,7 @@ export default function App() {
   useEffect(()=>{const change=()=>setAbout(window.location.hash.startsWith('#about'));window.addEventListener('hashchange',change);return()=>window.removeEventListener('hashchange',change);},[]);
   function closeAbout(){window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search);setAbout(false);}
   const [settingsOpen,setSettingsOpen]=useState(false),[batchOpen,setBatchOpen]=useState(false),[cropOpen,setCropOpen]=useState(false);
+  const batchDialogRef=useRef<BatchDialogHandle>(null);
   const batchOpenRef=useRef(false),batchSavingRef=useRef(false);batchOpenRef.current=batchOpen;
   const cropOpenRef=useRef(false),cropTarget=useRef<string|null>(null);cropOpenRef.current=cropOpen;
   const closeSettings=useCallback(()=>setSettingsOpen(false),[]);
@@ -177,8 +182,11 @@ export default function App() {
   const videoPlan=videoInfo?videoExportPlan({...videoInfo,hasAudio:videoInfo.hasAudio&&keepAudio},exportMode,currentMediaPlatform()):null;
   const [hdrConverting,setHdrConverting]=useState(false),[hdrProgress,setHdrProgress]=useState(0);
   const [modelStatus,setModelStatus]=useState('');
-  const [customOpen,setCustomOpen]=useState(false),[customModel,setCustomModel]=useState<CustomModel|null>(null),[rememberedModel,setRememberedModel]=useState<CustomModel|null>(null),[savedModels,setSavedModels]=useState<SavedCustomModel[]>([]),[modelsHydrated,setModelsHydrated]=useState(false),[customAccepted,setCustomAccepted]=useState(false),[customLoading,setCustomLoading]=useState(false),[customFile,setCustomFile]=useState<Blob|null>(null),[customCandidate,setCustomCandidate]=useState<File|null>(null),[customName,setCustomName]=useState(''),[saveCustomOnDevice,setSaveCustomOnDevice]=useState(true);
-  const [inputRange,setInputRange]=useState<'unit'|'signed'>('unit'),[outputRange,setOutputRange]=useState<'unit'|'signed'>('unit'),[customError,setCustomError]=useState('');
+  const [customAccepted,setCustomAccepted]=useState(false),[saveCustomOnDevice,setSaveCustomOnDevice]=useState(true);
+  const {customModel,setCustomModel,customFile,setCustomFile,savedModels,setSavedModels,modelsHydrated,
+    customOpen,setCustomOpen,customLoading,customLoadingRef,customError,setCustomError,retryModel,setRetryModel,
+    customCandidate,setCustomCandidate,customName,setCustomName,inputRange,setInputRange,outputRange,setOutputRange,
+    failedCustomModelIds,sessions,loadModel,loadSavedModelForBatch,stopValidation}=useCustomModels(text=>setNotice(text));
   const [busy,setBusy]=useState(''),[notice,setNotice]=useState(''),[storageWarning,setStorageWarning]=useState(false);
   const [compare,setCompare]=useState(true),[divider,setDivider]=useState(50),[showOriginal,setShowOriginal]=useState(false);
   const [exporting,setExporting]=useState(false),[progress,setProgress]=useState(0),[format,setFormat]=useState<'jpg'|'png'>('jpg');
@@ -186,9 +194,7 @@ export default function App() {
   const [outputFolder,setOutputFolder]=useState<LocalDirectoryHandle|null>(null),[saving,setSaving]=useState(false);
   const [saveDialog,setSaveDialog]=useState(false),[saveName,setSaveName]=useState('');
   const exportTarget=useRef<{name:string;kind:'photo'|'video';folder?:LocalDirectoryHandle;cameraId?:string;cameraUri?:string;share?:boolean}|null>(null),librarySwitchLock=useRef(false);
-  const [shareReady,setShareReady]=useState<{blob:Blob;name:string}|null>(null);
-  const [iosWebSave,setIosWebSave]=useState<{blob:Blob;name:string}|null>(null);
-  const iosWebShareLock=useRef(false);
+  const {shareReady,setShareReady,iosWebSave,setIosWebSave,shareReadyFile,confirmIOSWebSave}=useExportSharing(saving,exporting,setSaving,setNotice);
   const [eyedropper,setEyedropper]=useState(false),[zoom,setZoom]=useState(1);
   const previewTimeRef=useRef(previewTime),videoDurationRef=useRef(videoInfo?.duration??0);
   const previewPlayback=useRef({playing:false,startedAt:0,startTime:0});
@@ -199,12 +205,12 @@ export default function App() {
   const [zoomControlPosition,setZoomControlPosition]=useState({right:8,bottom:8});
   const lastBackAt=useRef(0),exitPromptTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const expandedGesture=useRef({points:new Map<number,{x:number;y:number}>(),pinched:false,moved:false,picker:false,comparison:false,startZoom:1,startDistance:0,startDivider:50,lastPoint:null as {x:number;y:number}|null});
-  const importInput=useRef<HTMLInputElement>(null),recipeInput=useRef<HTMLInputElement>(null);
-  const worker=useRef<Worker|null>(null),generation=useRef(0),request=useRef(0),latest=useRef(0),exportRequest=useRef(0),neutralRequest=useRef(0),autoEnhancementRequest=useRef<number|null>(null),photoFinishTarget=useRef<{request:number;gen:number;photoId:string;look:'natural'|'vivid';amount:number}|null>(null),pendingModelBlob=useRef<Blob|null>(null),pendingModelRestore=useRef(false),pendingRestoreModelId=useRef<string|null>(null),failedCustomModelIds=useRef<Set<string>>(new Set()),pendingCustomSave=useRef(true),pendingCustomCommand=useRef<Record<string,unknown>|null>(null),applyCustomModel=useRef(false),modelRestoreStarted=useRef(false),modelSelectionStarted=useRef(false);
-  const customLoadingRef=useRef(customLoading),savingRef=useRef(saving);customLoadingRef.current=customLoading;savingRef.current=saving;
+  const modelPicker=useRef<HTMLInputElement>(null),importInput=useRef<HTMLInputElement>(null),recipeInput=useRef<HTMLInputElement>(null);
+  const worker=useRef<Worker|null>(null),generation=useRef(0),request=useRef(0),latest=useRef(0),exportRequest=useRef(0),neutralRequest=useRef(0),autoEnhancementRequest=useRef<number|null>(null),photoFinishTarget=useRef<{request:number;gen:number;photoId:string;look:'natural'|'vivid';amount:number}|null>(null);
+  const savingRef=useRef(saving);savingRef.current=saving;
   const workerRecovery=useRef<{photoId:string|null;attempts:number}>({photoId:null,attempts:0});
   const deferredWorkerFailure=useRef(false);
-  const previewRenderQueue=useRef<{inFlight:number|null;pending:{type:'render';gen:number;request:number;recipe:Recipe;time:number}|null}>({inFlight:null,pending:null});
+  const {previewRenderQueue,clearPreviewRenderQueue,drainPreviewRenderQueue,finishPreviewRender}=usePreviewWorker(worker,generation);
   const hdrWorkingCopies=useRef(new Map<string,{id:string;file:File}>()),hdrJobId=useRef<string|null>(null),hdrActive=useRef<{generation:number;photoId:string}|null>(null);
   const photoProcessor=useRef<Worker|null>(null),videoProcessor=useRef<Worker|null>(null);
   const photoRef=useRef<Photo[]>([]),activeRef=useRef<string|null>(null),initialized=useRef(false),pendingBitmap=useRef<ImageBitmap|null>(null);
@@ -254,10 +260,18 @@ export default function App() {
   function reopenPhoto(mode:PhotoResolution){if(!active||exporting||saving)return;setResolutions(previous=>new Map(previous).set(active,mode));setPhotoReload(n=>n+1);}
   const photoIndex=folderBrowser?folderBrowser.index:photos.findIndex(p=>p.id===active);
   const photoCount=folderBrowser?folderBrowser.photos.length:photos.length;
-  const canEdit=!!recipe && ready && !busy && !exporting && !saving && !folderLoading && !customOpen && !iosWebSave;
+  const activeModel=recipe?.engine==='wave'?recipe.customModel??customModel:null;
+  const modelUnavailable=recipe?.engine==='wave'&&(!activeModel||!customModel||customModelKey(customModel)!==customModelKey(activeModel)||!sessions.matches(worker.current,activeModel));
+  const canEdit=!customLoading&&!!recipe && ready && !busy && !exporting && !saving && !folderLoading && !customOpen && !iosWebSave;
   const finishSettings=recipe?.adaptiveFinish;
   const photoFinishApplied=!!finishSettings&&isValidPhotoFinishSettings(finishSettings)&&hasPhotoFinishEffect(finishSettings);
-  const canExport=canEdit&&!rendering&&(!video||capabilities.videoExport)&&(capabilities.platform!=='ios'||capabilities.nativeMediaSave);
+  const canExport=!modelUnavailable&&canEdit&&!rendering&&(!video||capabilities.videoExport)&&(capabilities.platform!=='ios'||capabilities.nativeMediaSave);
+  const editorStatus=saving?t('Saving…'):exporting?t('Exporting'):folderLoading?t('Opening folder file…'):
+    busy?message(busy):customLoading?t('Validating model…'):!photo?t('Open a photo, MP4 or MOV to start.'):
+    modelUnavailable?t('This edit needs its custom model.'):rendering?t('Updating preview…'):
+    video&&!capabilities.videoExport?t('Video editing and export are unavailable on this device.'):
+    capabilities.platform==='ios'&&!capabilities.nativeMediaSave?t('Photo export is unavailable in this iOS build.'):
+    !ready?t('Photo processing could not finish'):'';
   const canSaveRecipe=canEdit&&!rendering&&(capabilities.platform!=='ios'||capabilities.nativeMediaSave);
   const activeCrop=!video?recipe?.crop:undefined,cropDisplay=activeCrop??FULL_CROP;
   const cropCanvasStyle:React.CSSProperties|undefined=activeCrop?{width:`${100/cropDisplay.width}%`,height:`${100/cropDisplay.height}%`,left:`${-100*cropDisplay.x/cropDisplay.width}%`,top:`${-100*cropDisplay.y/cropDisplay.height}%`}:undefined;
@@ -322,34 +336,6 @@ export default function App() {
   function launchIOSCamera(){
     if(!isIOSCameraAvailable()||cameraOpen||exporting||saving||busy||customLoading||clearingCollectionRef.current)return;
     cameraSession.current++;cameraLastCapture.current=null;setReady(false);setCameraOpen(true);
-  }
-  function clearPreviewRenderQueue(){
-    const queue=previewRenderQueue.current;
-    queue.inFlight=null;queue.pending=null;
-  }
-  async function shareReadyFile(){
-    const readyFile=shareReady;if(!readyFile||saving||exporting||!supportsFileShare())return;
-    try{await shareExport(readyFile.blob,readyFile.name);if(isAndroid())setShareReady(null);}
-    catch(error){if(!(error instanceof DOMException&&error.name==='AbortError'))notify(t('Could not share the restored file. Try Share now again.'));}
-  }
-  async function confirmIOSWebSave(){
-    const ready=iosWebSave;if(!ready||saving||exporting||iosWebShareLock.current)return;
-    iosWebShareLock.current=true;setSaving(true);
-    try{await shareExport(ready.blob,ready.name);setIosWebSave(null);}
-    catch(error){if(!(error instanceof DOMException&&error.name==='AbortError'))notify(t('Could not share the restored file. Try Share now again.'));}
-    finally{iosWebShareLock.current=false;setSaving(false);}
-  }
-  function drainPreviewRenderQueue(){
-    const queue=previewRenderQueue.current;
-    if(queue.inFlight!==null)return;
-    const job=queue.pending;queue.pending=null;
-    if(!job||job.gen!==generation.current)return;
-    const target=worker.current;if(!target)return;
-    queue.inFlight=job.request;target.postMessage(job);
-  }
-  function finishPreviewRender(requestId:number){
-    const queue=previewRenderQueue.current;
-    if(queue.inFlight===requestId){queue.inFlight=null;drainPreviewRenderQueue();}
   }
   function navigatePhoto(direction:number){if(busy||exporting||saving||customOpen||folderLoading)return;if(folderBrowser){void browseFolderPhoto(folderBrowser,photoIndex+direction);return;}const next=photos[photoIndex+direction];if(next){setReady(false);setActive(next.id);}}
   function selectPhoto(id:string){if(id===activeRef.current&&photoRetry&&!exporting&&!saving){workerRecovery.current={photoId:id,attempts:0};setPhotoRetry(false);setPhotoReload(value=>value+1);return;}folderRequest.current++;setFolderLoading(false);const entry=folderBrowser&&[...folderBrowser.loaded].find(([,value])=>value===id);setFolderBrowser(entry&&folderBrowser?{...folderBrowser,index:entry[0]}:null);setActive(id);}
@@ -417,25 +403,9 @@ export default function App() {
     }catch(error){notify(error instanceof Error?error.message:t("Could not update. Your files and edits have been kept."));}
     finally{setUpdating(false);}
   }
-  function update(fn:(r:Recipe)=>Recipe,record=true,targetId=activeRef.current,transient=false,skipFinishInvalidation=false) {
-    setPhotos(all=>all.map(p=>{
-      if(p.id!==targetId||!p.recipe)return p;
-      const changed=fn(clone(p.recipe)),next=skipFinishInvalidation?changed:invalidatePhotoFinish(p.recipe,changed);
-      if(next.engine!==p.recipe.engine)delete next.cameraColour;
-      return {...p,recipe:next,past:transient?p.past:record?[...p.past.slice(-59),clone(p.recipe)]:p.past,future:transient?p.future:[]};
-    }));
-  }
-  function checkpoint(targetId=activeRef.current){if(canEdit)setPhotos(all=>all.map(p=>p.id===targetId&&p.recipe?{...p,past:[...p.past.slice(-59),clone(p.recipe)],future:[]}:p));}
+  const {update,history,checkpoint}=useCollectionHistory(setPhotos,activeRef,canEdit);
   function manual(key:keyof Omit<Adjustments,'neutral'>,value:number,targetId=activeRef.current,transient=false){update(r=>({...r,manual:{...r.manual,[key]:value}}),false,targetId,transient);}
   function hints(change:Partial<Hints>,record=true,targetId=activeRef.current,transient=false){if(!analysis)return;update(r=>{const next={...r.hints,...change};return {...r,hints:next,auto:suggest(analysis,next,r.engine)};},record,targetId,transient);}
-  function history(direction:'undo'|'redo') {
-    setPhotos(all=>all.map(p=>{
-      if(p.id!==active||!p.recipe)return p;
-      if(direction==='undo'&&p.past.length)return {...p,recipe:p.past.at(-1),past:p.past.slice(0,-1),future:[clone(p.recipe),...p.future]};
-      if(direction==='redo'&&p.future.length)return {...p,recipe:p.future[0],past:[...p.past,clone(p.recipe)],future:p.future.slice(1)};
-      return p;
-    }));
-  }
   function addFiles(files:File[],fromFolder=false,initialRecipe?:Recipe,sourceUri?:string) {
     if(clearingCollectionRef.current){if(!fromFolder)deferredFiles.current.push(files);return [];}
     const valid=files.filter(supportedMedia);
@@ -517,37 +487,10 @@ export default function App() {
   useEffect(()=>{
     if(suspendWorkers){worker.current=null;photoProcessor.current=null;videoProcessor.current=null;return;}
     let w=new Worker(new URL('./processor.worker.ts',import.meta.url),{type:'module'});const v=new Worker(new URL('./video.worker.ts',import.meta.url),{type:'module'});worker.current=w;photoProcessor.current=w;videoProcessor.current=v;
-    if(pendingCustomCommand.current)w.postMessage({...pendingCustomCommand.current,gen:generation.current});
     let disposed=false;
     const receive=({data}:MessageEvent)=>{
       if(disposed){data.bitmap?.close();data.original?.close();return;}
-      if(data.type==='custom-ready') {
-        pendingCustomCommand.current=null;pendingRestoreModelId.current=null;
-        failedCustomModelIds.current.delete(customModelKey(data.config));
-        const blob=pendingModelBlob.current,shouldSave=pendingCustomSave.current;pendingModelBlob.current=null;pendingModelRestore.current=false;pendingCustomSave.current=true;
-        setCustomModel(data.config);setCustomFile(blob);setCustomCandidate(null);setCustomName('');setCustomOpen(false);setModelsHydrated(true);
-        if(blob&&!data.restore&&shouldSave){
-          setCustomLoading(true);
-          void saveCustomModelToLibrary(blob,data.config)
-            .then(()=>listSavedCustomModels())
-            .then(list=>{setSavedModels(list);setRememberedModel(data.config);if(!activeRef.current)notify(t('Saved custom model {0}.',[data.config.name]));})
-            .catch(error=>notify(error instanceof Error?message(error.message):t("The model loaded, but could not be saved for the next launch.")))
-            .finally(()=>setCustomLoading(false));
-        } else {
-          if(data.restore)setRememberedModel(data.config);
-          else if(!activeRef.current)notify(t('Loaded custom model {0} for this session.',[data.config.name]));
-          setCustomLoading(false);
-        }
-        return;
-      }
-      if(data.type==='error'&&data.operation==='custom-model'){
-        pendingCustomCommand.current=null;
-        if(pendingRestoreModelId.current){failedCustomModelIds.current.add(pendingRestoreModelId.current);pendingRestoreModelId.current=null;}
-        setCustomLoading(false);setModelsHydrated(true);
-        if(data.restore){pendingModelBlob.current=null;pendingModelRestore.current=false;setCustomOpen(true);setCustomError(data.message==='Saved custom model is missing or damaged.'?t("The saved model is missing or damaged. Choose it again; saved colour ranges are kept."):t("The saved model could not be restored. Try again or choose its file; the saved model and ranges are kept."));}
-        else {pendingModelBlob.current=null;applyCustomModel.current=false;setCustomError(data.message);}
-        return;
-      }
+      if(data.type==='custom-ready'||data.operation==='custom-model')return; // useCustomModels owns these replies.
       if(data.type==='hdr-needed'){
         if(data.gen!==generation.current)return;
         const current=photoRef.current.find(item=>item.id===activeRef.current);
@@ -648,14 +591,14 @@ export default function App() {
       fail();
     };
     w.onerror=()=>recover(w);v.onerror=()=>recover(v);w.onmessageerror=()=>recover(w);v.onmessageerror=()=>recover(v);
-    return ()=>{disposed=true;clearPreviewRenderQueue();w.terminate();v.terminate();if(worker.current===w||worker.current===v)worker.current=null;if(photoProcessor.current===w)photoProcessor.current=null;if(videoProcessor.current===v)videoProcessor.current=null;pendingBitmap.current?.close();};
+    return ()=>{disposed=true;stopValidation();clearPreviewRenderQueue();w.terminate();v.terminate();if(worker.current===w||worker.current===v)worker.current=null;if(photoProcessor.current===w)photoProcessor.current=null;if(videoProcessor.current===v)videoProcessor.current=null;pendingBitmap.current?.close();};
   },[processorEpoch,suspendWorkers]);
   useEffect(()=>{
     const recoverOnForeground=()=>{
       if(document.visibilityState!=='visible'||!deferredWorkerFailure.current||cameraOpen||saving||hdrConverting)return;
       deferredWorkerFailure.current=false;const id=activeRef.current;if(!id)return;
       if(exporting){exportTarget.current=null;setExporting(false);notify(t("Export cancelled."));}
-      if(customLoading){pendingModelBlob.current=null;pendingModelRestore.current=false;pendingCustomCommand.current=null;applyCustomModel.current=false;setCustomLoading(false);setCustomError(t("The processing worker stopped. Reopen the file, or refresh and try a smaller file."));}
+      if(customLoading)stopValidation();
       if(workerRecovery.current.photoId!==id)workerRecovery.current={photoId:id,attempts:0};
       if(workerRecovery.current.attempts<1){workerRecovery.current.attempts++;clearPreviewRenderQueue();pauseVideoPreview();const current=photoRef.current.find(item=>item.id===id);setBusy(current&&isVideo(current.file)?t("Opening video…"):t("Opening photo…"));setReady(false);setRendering(true);setPhotoRetry(false);setProcessorEpoch(epoch=>epoch+1);}
       else{setBusy('');setReady(false);setRendering(false);setPhotoRetry(true);notify(t("The processing worker stopped. Reopen the file, or refresh and try a smaller file."));}
@@ -663,28 +606,6 @@ export default function App() {
     document.addEventListener('visibilitychange',recoverOnForeground);window.addEventListener('pageshow',recoverOnForeground);window.addEventListener('focus',recoverOnForeground);recoverOnForeground();
     return()=>{document.removeEventListener('visibilitychange',recoverOnForeground);window.removeEventListener('pageshow',recoverOnForeground);window.removeEventListener('focus',recoverOnForeground);};
   },[cameraOpen,exporting,saving,customLoading,hdrConverting]);
-  useEffect(()=>{
-    if(modelRestoreStarted.current)return;modelRestoreStarted.current=true;let cancelled=false;
-    listSavedCustomModels().then(async list=>{
-      if(cancelled)return;
-      setSavedModels(list);
-      if(modelSelectionStarted.current||!list.length){setModelsHydrated(true);return;}
-      const latestSaved=list[0];
-      setRememberedModel(latestSaved.config);setInputRange(latestSaved.config.inputRange);setOutputRange(latestSaved.config.outputRange);
-      const loaded=await loadSavedCustomModelBlob(latestSaved.id);
-      if(cancelled||modelSelectionStarted.current||!loaded){setModelsHydrated(true);return;}
-      if(!loaded.blob){failedCustomModelIds.current.add(latestSaved.id);setModelsHydrated(true);setCustomOpen(true);setCustomError(t("The saved model is missing or damaged. Choose it again; saved colour ranges are kept."));return;}
-      pendingModelBlob.current=loaded.blob;pendingModelRestore.current=true;pendingRestoreModelId.current=latestSaved.id;setCustomLoading(true);
-      pendingCustomCommand.current={type:'custom-model',permission:true,blob:loaded.blob,name:loaded.config.name,inputRange:loaded.config.inputRange,outputRange:loaded.config.outputRange,restore:true,expectedConfig:loaded.config};
-      if(photoProcessor.current)photoProcessor.current.postMessage({...pendingCustomCommand.current,gen:generation.current});
-      else setModelsHydrated(true);
-    }).catch(()=>{if(!cancelled){setModelsHydrated(true);setCustomOpen(true);setCustomLoading(false);setCustomError(t("Saved custom model storage could not be read. Choose the model file again; saved colour ranges are kept."));}});
-    return()=>{cancelled=true;};
-  },[]);
-  useEffect(()=>{
-    if(!video||!customFile||!customModel||!videoProcessor.current)return;
-    videoProcessor.current.postMessage({type:'custom-model',gen:generation.current,permission:true,blob:customFile,name:customModel.name,inputRange:customModel.inputRange,outputRange:customModel.outputRange,silent:true,expectedConfig:customModel});
-  },[video,customFile,customModel]);
   useEffect(()=>{
     if((capabilities.nativeCamera&&cameraOpen)||batchOpen){
       pauseVideoPreview();clearPreviewRenderQueue();pendingBitmap.current?.close();pendingBitmap.current=null;
@@ -723,7 +644,6 @@ export default function App() {
     const clip=isVideo(p.file);worker.current=clip?videoProcessor.current:photoProcessor.current;
     const loadGeneration=++generation.current;autoEnhancementRequest.current=null;photoFinishTarget.current=null;setShareReady(null);setIosWebSave(null);setPhotoInfo(null);setPhotoRetry(false);setVideoInfo(null);setPreviewTime(0);setKeepAudio(true);setModelStatus('');setReady(false);setRendering(true);setAnalysis(null);setBusy(clip?t("Opening video…"):isRaw(p.file)?t("Developing DNG locally…"):/\.hei[cf]$/i.test(p.file.name)?t("Decoding HEIC locally…"):t("Opening photo…"));setEyedropper(false);
     (clip?photoProcessor.current:videoProcessor.current)?.postMessage({type:'unload',gen:generation.current});
-    if(customFile&&customModel)worker.current?.postMessage({type:'custom-model',gen:generation.current,permission:true,blob:customFile,name:customModel.name,inputRange:customModel.inputRange,outputRange:customModel.outputRange,silent:true,expectedConfig:customModel});
     const hdrCopy=hdrWorkingCopies.current.get(p.id);
     worker.current?.postMessage({type:'load',gen:loadGeneration,blob:hdrCopy?.file??p.file,photoResolution,photoDevice,platform:currentMediaPlatform()});
     return ()=>{const conversion=hdrActive.current;if(conversion?.generation===loadGeneration){hdrActive.current=null;void cancelHdrWorkingCopy();}const previous=photoRef.current.find(item=>item.id===active);if(previous?.recipe)persist(previous);if(previous?.nativeCapture?.loaded&&previous.previewFile&&!clearingCollectionRef.current)setPhotos(all=>all.map(item=>item.id===previous.id?{...item,file:previous.previewFile!,nativeCapture:{...item.nativeCapture!,loaded:false}}:item));};
@@ -736,26 +656,29 @@ export default function App() {
     if(exporting){deferredPreviewRender.current=true;return;}
     if(photoFinishTarget.current){photoFinishTarget.current=null;setBusy('');}
     if(autoEnhancementRequest.current!==null){autoEnhancementRequest.current=null;setBusy('');}
-    if(recipe.engine==='wave'&&(!customModel||(recipe.customModel&&(recipe.customModel.sha256!==customModel.sha256||recipe.customModel.inputRange!==customModel.inputRange||recipe.customModel.outputRange!==customModel.outputRange)))){
-      if(!modelsHydrated||customLoading){setRendering(true);return;}
+    if(customLoading){setRendering(true);return;}
+    if(recipe.engine==='wave'&&modelUnavailable){
       latest.current=++request.current;
-      const savedMatch=recipe.customModel?savedModels.find(item=>item.id===customModelKey(recipe.customModel!)):undefined;
-      if(savedMatch&&!failedCustomModelIds.current.has(savedMatch.id)){setRendering(true);void selectSavedCustomModel(savedMatch.id,false);return;}
-      setInputRange(recipe.customModel?.inputRange??'unit');setOutputRange(recipe.customModel?.outputRange??'unit');setCustomOpen(true);setRendering(true);return;
+      if(!modelsHydrated){setRendering(true);return;}
+      const config=recipe.customModel??customModel??savedModels[0]?.config;
+      if(config&&!failedCustomModelIds.current.has(customModelKey(config))){
+        setRendering(true);
+        void selectSavedCustomModel(customModelKey(config),false,config);
+      }else{
+        setRendering(false);
+      }
+      return;
     }
     const id=++request.current;latest.current=id;setRendering(true);
     const timer=setTimeout(()=>{previewRenderQueue.current.pending={type:'render',gen:generation.current,request:id,recipe,time:previewTime};drainPreviewRenderQueue();},40);
     return ()=>clearTimeout(timer);
   },[recipe,ready,customModel,modelsHydrated,customLoading,savedModels,previewTime,photo?.id,photo?.nativeCapture?.loaded,cameraOpen,settingsOpen,batchOpen,previewRenderNonce]);
   useEffect(()=>{if(!exporting&&deferredPreviewRender.current){deferredPreviewRender.current=false;setPreviewRenderNonce(value=>value+1);}},[exporting]);
-  useEffect(()=>{if(!video||!ready||exporting||cameraOpen||settingsOpen||about||customOpen||saveDialog)pauseVideoPreview();},[video,ready,exporting,cameraOpen,settingsOpen,about,customOpen,saveDialog,pauseVideoPreview]);
+  useEffect(()=>{if(modelUnavailable||!video||!ready||exporting||cameraOpen||settingsOpen||about||customOpen||saveDialog)pauseVideoPreview();},[modelUnavailable,video,ready,exporting,cameraOpen,settingsOpen,about,customOpen,saveDialog,pauseVideoPreview]);
   useEffect(()=>{setShareReady(null);},[recipe,format,jpegQuality,keepMetadata,keepAudio,exportMode]);
   useEffect(()=>{const pauseWhenHidden=()=>{if(document.visibilityState!=='visible')pauseVideoPreview();};document.addEventListener('visibilitychange',pauseWhenHidden);window.addEventListener('pagehide',pauseVideoPreview);return()=>{document.removeEventListener('visibilitychange',pauseWhenHidden);window.removeEventListener('pagehide',pauseVideoPreview);};},[pauseVideoPreview]);
   useEffect(()=>()=>{previewPlayback.current.playing=false;},[]);
   useEffect(()=>{if(!recipe||!ready||exporting)return;previewRenderQueue.current.pending=null;},[recipe,ready,exporting]);
-  useEffect(()=>{
-    if(customModel&&analysis&&applyCustomModel.current){applyCustomModel.current=false;update(r=>({...r,engine:'wave',customModel,auto:suggest(analysis,r.hints,'wave')}));setCustomOpen(false);}
-  },[customModel,analysis]);
   useEffect(()=>{
     if(rangePreviewIds.current.size)return;
     const settledIds=[...settledRangeIds.current];settledRangeIds.current.clear();
@@ -799,39 +722,23 @@ export default function App() {
   }
   function reset(){if(analysis)update(()=>video?makeVideoRecipe(analysis):makePhotoRecipe(analysis));setEyedropper(false);}
   function cancelCustom(){
-    if(customLoading)return;pendingModelBlob.current=null;pendingCustomCommand.current=null;applyCustomModel.current=false;setCustomCandidate(null);setCustomOpen(false);setCustomError('');
-    const matching=!!customModel&&(!recipe?.customModel||(recipe.customModel.sha256===customModel.sha256&&recipe.customModel.inputRange===customModel.inputRange&&recipe.customModel.outputRange===customModel.outputRange));
-    if(recipe?.engine==='wave'&&!matching&&analysis)update(r=>({...r,engine:'balanced',auto:suggest(analysis,r.hints,'balanced')}));
-  }
-  async function selectSavedCustomModel(id:string,applyToActive=true){
     if(customLoadingRef.current)return;
-    if(customModel&&customFile&&customModelKey(customModel)===id){
-      if(applyToActive&&analysis)update(r=>({...r,engine:'wave',customModel,auto:suggest(analysis,r.hints,'wave')}));
-      return;
-    }
-    setCustomLoading(true);
-    try{
-      const saved=await loadSavedCustomModelBlob(id);
-      if(!saved||!saved.blob){
-        failedCustomModelIds.current.add(id);
-        setCustomLoading(false);
-        if(saved){setInputRange(saved.config.inputRange);setOutputRange(saved.config.outputRange);setCustomName(saved.config.name);}
-        setCustomOpen(true);setCustomError(t("The saved model is missing or damaged. Choose it again; saved colour ranges are kept."));
-        return;
-      }
-      pendingModelBlob.current=saved.blob;pendingModelRestore.current=true;pendingRestoreModelId.current=id;applyCustomModel.current=applyToActive;
-      pendingCustomCommand.current={type:'custom-model',permission:true,blob:saved.blob,name:saved.config.name,inputRange:saved.config.inputRange,outputRange:saved.config.outputRange,restore:true,expectedConfig:saved.config};
-      if(photoProcessor.current)photoProcessor.current.postMessage({...pendingCustomCommand.current,gen:generation.current});
-      else setCustomLoading(false);
-    }catch{
-      setCustomLoading(false);
-      notify(t("Saved custom model storage could not be read. Choose the model file again; saved colour ranges are kept."));
-    }
+    setCustomCandidate(null);setCustomOpen(false);setCustomError('');setRetryModel(null);
   }
-  async function loadSavedModelForBatch(id:string):Promise<{file:Blob;config:CustomModel}|null>{
-    if(customModel&&customFile&&customModelKey(customModel)===id)return {file:customFile,config:customModel};
-    const saved=await loadSavedCustomModelBlob(id);
-    return saved?.blob?{file:saved.blob,config:saved.config}:null;
+  function switchToBalanced(){
+    if(!analysis)return;
+    cancelCustom();
+    update(r=>({...r,engine:'balanced',customModel:undefined,balancedAfterAI:undefined,auto:suggest(analysis,r.hints,'balanced')}));
+  }
+  function applyModelToSelection(){
+    const id=activeRef.current;
+    if(!id||!analysis)return undefined;
+    return (config:CustomModel)=>{
+      if(activeRef.current===id)update(r=>({...r,engine:'wave',customModel:config,auto:suggest(analysis,r.hints,'wave')}),true,id);
+    };
+  }
+  function selectSavedCustomModel(id:string,apply=true,expected?:CustomModel){
+    return loadModel(worker.current??photoProcessor.current,generation.current,{id,apply,expected},apply?applyModelToSelection():undefined);
   }
   async function handleRenameCustomModel(id:string,name:string){
     try{
@@ -839,7 +746,6 @@ export default function App() {
       const list=await listSavedCustomModels();
       setSavedModels(list);
       if(customModel&&customModelKey(customModel)===id)setCustomModel(updated.config);
-      if(rememberedModel&&customModelKey(rememberedModel)===id)setRememberedModel(updated.config);
       setPhotos(all=>all.map(p=>p.recipe?.customModel&&customModelKey(p.recipe.customModel)===id?{...p,recipe:{...p.recipe,customModel:updated.config}}:p));
       notify(t('Renamed custom model to {0}.',[updated.config.name]));
     }catch{notify(t('Could not rename the saved custom model.'));}
@@ -852,7 +758,6 @@ export default function App() {
       const list=await listSavedCustomModels();
       setSavedModels(list);
       if(customModel&&customModelKey(customModel)===id){setCustomModel(null);setCustomFile(null);}
-      if(rememberedModel&&customModelKey(rememberedModel)===id)setRememberedModel(list[0]?.config??null);
       if(recipe?.engine==='wave'&&(!recipe.customModel||customModelKey(recipe.customModel)===id)&&analysis){
         update(r=>({...r,engine:'balanced',balancedAfterAI:undefined,customModel:undefined,auto:suggest(analysis,r.hints,'balanced')}));
       }
@@ -861,10 +766,10 @@ export default function App() {
   }
   async function forgetSavedModel(){
     if(customLoadingRef.current)return;
-    const targetId=(customModel&&savedModels.find(item=>item.id===customModelKey(customModel))?.id)??(rememberedModel&&savedModels.find(item=>item.id===customModelKey(rememberedModel))?.id)??savedModels[0]?.id;
+    const targetId=(customModel&&savedModels.find(item=>item.id===customModelKey(customModel))?.id)??savedModels[0]?.id;
     try{
       if(targetId){await handleDeleteCustomModel(targetId);await forgetCustomModel().catch(()=>{});return;}
-      await forgetCustomModel();setRememberedModel(null);setSavedModels(await listSavedCustomModels());notify(t("Saved custom model removed from this device."));
+      await forgetCustomModel();setSavedModels(await listSavedCustomModels());notify(t("Saved custom model removed from this device."));
     }catch{notify(t("Could not remove the saved custom model."));}
   }
   function autoEnhance(){if(!canEdit||video||rendering)return;const id=++request.current;latest.current=id;autoEnhancementRequest.current=id;setBusy(t('Analysing photo enhancement…'));worker.current?.postMessage({type:'enhance',gen:generation.current,request:id,recipe});}
@@ -885,7 +790,7 @@ export default function App() {
       recipe.enhancement.contrast!==0||recipe.enhancement.clarity!==0||recipe.enhancement.sharpness!==0)||
     (recipe.enhancement.brightness??0)!==0||(!photoFinishApplied&&(recipe.enhancement.black!==0||recipe.enhancement.white!==1)));
   async function exportPhoto(saveAs=false,chooseNewFolder=false,downloadOnly=false,saveGallery=false,shareOnly=false){
-    if(!canEdit||rendering||saving||exporting||!photo)return;
+    if(!canEdit||modelUnavailable||rendering||saving||exporting||!photo)return;
     if(video&&!capabilities.videoExport){notify(t('Video editing and export are unavailable on this device.'));return;}
     if(capabilities.platform==='ios'&&!capabilities.nativeMediaSave){notify(t('Photo export is unavailable in this iOS build.'));return;}
     if(video&&videoPlan&&!videoPlan.supported){notify(message(videoPlan.reason??''));return;}
@@ -1130,7 +1035,7 @@ export default function App() {
   useEffect(()=>{lastBackAt.current=0;if(exitPromptTimer.current)clearTimeout(exitPromptTimer.current);exitPromptTimer.current=null;setNotice(current=>current===t('Back again to exit app')?'':current);},[settingsOpen,cameraOpen,about,clearCollectionOpen,customOpen,saveDialog,eyedropper,expanded,adjustmentsOpen,controlTab,correctionTab,folderBrowser,busy,exporting,saving,hdrConverting,customLoading,clearingCollection,sampleBusy,rendering,updating,folderLoading]);
   useEffect(()=>{
     const dispose=listenForAndroidBack(()=>{
-      if(batchOpenRef.current){if(batchSavingRef.current){notify(t('Keep the app open while work is active.'));return;}setBatchOpen(false);return;}
+      if(batchOpenRef.current){if(batchSavingRef.current){notify(t('Keep the app open while work is active.'));return;}batchDialogRef.current?.requestClose();return;}
       if(cropOpenRef.current){setCropOpen(false);return;}
       const now=Date.now(),state={...backStateRef.current,lastBackAt:lastBackAt.current,now};
       const action=nextBackAction(state);
@@ -1168,7 +1073,7 @@ export default function App() {
   galleryActions.current={select:selectPhoto,remove:id=>{const item=photoRef.current.find(p=>p.id===id);if(item)void removePhoto(item);}};
   return <><div hidden={about||cameraOpen||settingsOpen} inert={batchOpen||cropOpen} className={`app-shell editor-preview ${expanded?'expanded-photo':''} ${adjustmentsOpen?'adjustments-open':''}`} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!exporting&&!folderLoading)addFiles(Array.from(e.dataTransfer.files));}}>
     <header className="topbar"><div className="brand-cluster"><a className="brand" href={import.meta.env.BASE_URL} aria-label={t("ClearWater home")}><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}icon-192.png`} alt=""/></span><span>clearwater<span className="brand-dot">.</span></span></a>{capabilities.webServiceWorkerUpdates&&<WebUpdateHint disabled={updating||exporting||saving||customLoading||folderLoading} updating={updating} onUpdate={updateApp}/>}<button className="settings-launch" aria-label={t("Settings")} title={t("Settings")} onClick={()=>setSettingsOpen(true)}><SettingsIcon size={17}/></button></div><a className="edition about-nav" href="#about">{t("About & guide")}</a>
-      <div className="top-actions"><span className="private-note"><LockKeyhole size={12}/> {t("Stays on your device")}</span><button className="button secondary batch-launch" title={t('Batch process photos')} aria-label={t('Batch process photos')} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>setBatchOpen(true)}><Layers3 size={16}/><span>{t('Batch')}</span></button>{capabilities.webStreamCamera?<button className="button secondary camera-launch" title={t("Camera")} aria-label={t("Camera")} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>{cameraSession.current++;cameraLastCapture.current=null;setCameraOpen(true);}}><CameraIcon size={16}/></button>:capabilities.nativeCamera?<button className="button secondary camera-launch" title={t("Camera")} aria-label={t("Camera")} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>void launchIOSCamera()}><CameraIcon size={16}/></button>:<button className="button secondary camera-launch" title={t("Native camera is unavailable in this iOS build.")} aria-label={t("Native camera is unavailable in this iOS build.")} disabled><CameraIcon size={16}/></button>}<button className="button secondary" disabled={exporting||folderLoading} onClick={()=>openImport()}><Plus size={16}/> {t("Open files")}</button>{capabilities.platform==='android'&&<button className="button secondary" aria-label={t("Open folder")} title={t("Open folder")} disabled={!!busy||exporting||folderLoading||customOpen} onClick={openPhotoFolder}><FolderOpen size={16}/> {t("Open folder")}</button>}{photo?.nativeCapture&&video&&(!capabilities.videoExport||!canEdit)?<button className="button primary" aria-label={t('Share or save…')} disabled={saving||exporting} onClick={()=>void shareNativeVideo()}><Download size={16}/><span className="export-action-label">{t('Share or save…')}</span></button>:<button className="button primary" aria-label={photo?.cameraCapture?.uri?t("Save to gallery"):capabilities.platform==='ios'||iosWeb?t("Share or save…"):video?t("Export video"):t("Export photo")} disabled={!canEdit||rendering||(video&&!capabilities.videoExport)||(!video&&capabilities.platform==='ios'&&!capabilities.nativeMediaSave)} onClick={()=>exportPhoto(false,false,false,!!photo?.cameraCapture?.uri)}><Download size={16}/><span className="export-action-label">{photo?.cameraCapture?.uri?t("Save to gallery"):capabilities.platform==='ios'||iosWeb?t("Share or save…"):video?t("Export video"):t("Export photo")}</span></button>}{supportsFileShare()&&<button className="button secondary" aria-label={shareReady?t("Share now"):t("Share file")} disabled={!canEdit||rendering||exporting||saving} onClick={()=>shareReady?void shareReadyFile():void exportPhoto(false,false,false,false,true)}><Upload size={16}/><span className="export-action-label">{shareReady?t("Share now"):t("Share file")}</span></button>}</div></header>
+      <div className="top-actions"><span className="private-note"><LockKeyhole size={12}/> {t("Stays on your device")}</span><button className="button secondary batch-launch" title={t('Batch process photos')} aria-label={t('Batch process photos')} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>setBatchOpen(true)}><Layers3 size={16}/><span>{t('Batch')}</span></button>{capabilities.webStreamCamera?<button className="button secondary camera-launch" title={t("Camera")} aria-label={t("Camera")} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>{cameraSession.current++;cameraLastCapture.current=null;setCameraOpen(true);}}><CameraIcon size={16}/></button>:capabilities.nativeCamera?<button className="button secondary camera-launch" title={t("Camera")} aria-label={t("Camera")} disabled={exporting||saving||!!busy||folderLoading||customOpen||customLoading||hdrConverting||clearingCollection} onClick={()=>void launchIOSCamera()}><CameraIcon size={16}/></button>:<button className="button secondary camera-launch" title={t("Native camera is unavailable in this iOS build.")} aria-label={t("Native camera is unavailable in this iOS build.")} disabled><CameraIcon size={16}/></button>}<button className="button secondary" title={t("Open files")} aria-label={t("Open files")} disabled={exporting||folderLoading} onClick={()=>openImport()}><Plus size={16}/> {t("Open files")}</button>{capabilities.platform==='android'&&<button className="button secondary" aria-label={t("Open folder")} title={t("Open folder")} disabled={!!busy||exporting||folderLoading||customOpen} onClick={openPhotoFolder}><FolderOpen size={16}/> {t("Open folder")}</button>}{photo?.nativeCapture&&video&&(!capabilities.videoExport||!canEdit)?<button className="button primary" aria-label={t('Share or save…')} disabled={saving||exporting} onClick={()=>void shareNativeVideo()}><Download size={16}/><span className="export-action-label">{t('Share or save…')}</span></button>:<button className="button primary" aria-label={photo?.cameraCapture?.uri?t("Save to gallery"):capabilities.platform==='ios'||iosWeb?t("Share or save…"):video?t("Export video"):t("Export photo")} title={editorStatus||undefined} disabled={!canExport} aria-describedby={!canExport?"editor-status":undefined} onClick={()=>exportPhoto(false,false,false,!!photo?.cameraCapture?.uri)}><Download size={16}/><span className="export-action-label">{photo?.cameraCapture?.uri?t("Save to gallery"):capabilities.platform==='ios'||iosWeb?t("Share or save…"):video?t("Export video"):t("Export photo")}</span></button>}{supportsFileShare()&&<button className="button secondary" aria-label={shareReady?t("Share now"):t("Share file")} disabled={!canExport} onClick={()=>shareReady?void shareReadyFile():void exportPhoto(false,false,false,false,true)}><Upload size={16}/><span className="export-action-label">{shareReady?t("Share now"):t("Share file")}</span></button>}</div></header>
     <input ref={importInput} className="visually-hidden" type="file" multiple accept="image/jpeg,image/png,image/heic,image/heif,image/dng,image/x-adobe-dng,video/mp4,video/quicktime,.heic,.heif,.dng,.mp4,.mov" aria-label={t("Choose photos")} onChange={e=>{addFiles(Array.from(e.target.files??[]));e.target.value='';}}/>
     <input ref={recipeInput} className="visually-hidden" type="file" accept="application/json,.json" aria-label={t("Choose recipe")} onChange={readRecipe}/>
     <main className="studio">
@@ -1179,7 +1084,8 @@ export default function App() {
       </aside>
       <section className="workspace">
         {folderBrowser&&<div className="folder-browser"><FolderOpen size={12}/><span title={folderBrowser.name}>{folderBrowser.name}</span><button disabled={folderLoading||exporting||!!busy} aria-label={t("Close folder browser")} title={t("Return to imported photos")} onClick={()=>setFolderBrowser(null)}><X size={13}/></button></div>}
-        <div className="canvas-toolbar"><div className="photo-navigation"><button aria-label={t("Previous photo")} title={t("Previous photo")} disabled={photoIndex<=0||!!busy||exporting||customOpen||folderLoading} onClick={()=>navigatePhoto(-1)}><ChevronLeft size={16}/></button><span aria-label={t("Photo position")}>{photoIndex<0?'0 / 0':`${photoIndex+1} / ${photoCount}`}</span><button aria-label={t("Next photo")} title={t("Next photo")} disabled={photoIndex<0||photoIndex>=photoCount-1||!!busy||exporting||customOpen||folderLoading} onClick={()=>navigatePhoto(1)}><ChevronRight size={16}/></button></div><div className="filename"><span className="file-dot"/>{photo?.file.name??t("No photo selected")}</div><div className="canvas-tools"><button disabled={!canEdit||!photo?.past.length} aria-label={t("Undo")} title={t("Undo (Ctrl+Z)")} onClick={()=>history('undo')}><Undo2 size={16}/></button><button disabled={!canEdit||!photo?.future.length} aria-label={t("Redo")} title={t("Redo")} onClick={()=>history('redo')}><Redo2 size={16}/></button><span className="tool-separator"/><button className={compare?'active':''} disabled={!ready} onClick={()=>{setCompare(!compare);setEyedropper(false);}} title={t("Before / after comparison")} aria-label={t("Toggle comparison")}><ArrowLeftRight size={16}/></button><button disabled={!canEdit||rendering||video} aria-label={t("Crop photo")} title={t("Crop photo")} onClick={()=>{cropTarget.current=activeRef.current;setEyedropper(false);setCropOpen(true);}}><Crop size={16}/></button><button className={eyedropper?'active':''} disabled={!canEdit} onClick={()=>{setEyedropper(!eyedropper);setCompare(false);}} title={t("Pick a white or grey point")} aria-label={t("Pick neutral point")}><Pipette size={16}/></button></div></div>
+        <div className="canvas-toolbar"><div className="photo-navigation"><button aria-label={t("Previous photo")} title={t("Previous photo")} disabled={photoIndex<=0||!!busy||exporting||customOpen||folderLoading} onClick={()=>navigatePhoto(-1)}><ChevronLeft size={16}/></button><span aria-label={t("Photo position")}>{photoIndex<0?'0 / 0':`${photoIndex+1} / ${photoCount}`}</span><button aria-label={t("Next photo")} title={t("Next photo")} disabled={photoIndex<0||photoIndex>=photoCount-1||!!busy||exporting||customOpen||folderLoading} onClick={()=>navigatePhoto(1)}><ChevronRight size={16}/></button></div><div className="filename"><span className="file-dot"/>{photo?.file.name??t("No photo selected")}</div><div className="canvas-tools"><button disabled={!canEdit||!photo?.past.length} aria-label={t("Undo")} title={t("Undo (Ctrl+Z)")} onClick={()=>history('undo')}><Undo2 size={16}/></button><button disabled={!canEdit||!photo?.future.length} aria-label={t("Redo")} title={t("Redo")} onClick={()=>history('redo')}><Redo2 size={16}/></button><span className="tool-separator"/><button className={compare?'active':''} disabled={!ready} onClick={()=>{setCompare(!compare);setEyedropper(false);}} title={t("Before / after comparison")} aria-label={t("Toggle comparison")}><ArrowLeftRight size={16}/></button><button disabled={modelUnavailable||!canEdit||rendering||video} aria-label={t("Crop photo")} title={t("Crop photo")} onClick={()=>{cropTarget.current=activeRef.current;setEyedropper(false);setCropOpen(true);}}><Crop size={16}/></button><button className={eyedropper?'active':''} disabled={!canEdit||modelUnavailable} onClick={()=>{setEyedropper(!eyedropper);setCompare(false);}} title={t("Pick a white or grey point")} aria-label={t("Pick neutral point")}><Pipette size={16}/></button></div></div>
+        <div id="editor-status" className="editor-status-description">{editorStatus}</div>
         <div className="preview-viewport" onContextMenu={event=>event.preventDefault()}>
         <div className={`stage ${eyedropper?'picking':''} ${zoom>1?'pan-enabled':''}`} ref={stage}>
           {!photo&&<div className="empty-state"><h1>{t("Photo & video editor")}</h1><p>{t("Open a photo, MP4 or MOV to start.")}</p><div className="empty-state-actions"><button className="button primary" onClick={()=>openImport()}><Upload size={16}/> {t("Choose a photo or video")}</button>{capabilities.platform==='web'&&<button className="button secondary browse-files-button" onClick={()=>openImport(true)}>{t("Browse files")}</button>}</div><small>{t("Or drop photos anywhere in the studio")}</small></div>}
@@ -1191,10 +1097,20 @@ export default function App() {
           {expanded&&photo&&<div className="expanded-zoom-controls" style={zoomControlPosition} aria-label={t("Zoom, Fit & expand")}><button type="button" aria-label={t("Zoom out")} title={t("Zoom out")} disabled={!ready||zoom<=1} onClick={()=>setZoom(z=>Math.max(1,z-.5))}><ZoomOut size={16}/></button><button type="button" className="zoom-fit" aria-label={t("Fit")} title={t("Fit")} disabled={!ready} onClick={()=>{setZoom(1);if(stage.current)stage.current.scrollTo({left:0,top:0});}}>{zoom===1?t("Fit"):`${Math.round(zoom*100)}%`}</button><button type="button" aria-label={t("Zoom in")} title={t("Zoom in")} disabled={!ready||zoom>=4} onClick={()=>setZoom(z=>Math.min(4,z+.5))}><ZoomIn size={16}/></button>{expandButton}</div>}
           {(busy||folderLoading)&&<div className="processing-overlay" role="status"><LoaderCircle className="spin" size={25}/><span>{folderLoading?t("Opening folder file…"):message(busy)}</span><small>{t("Your file stays on this device.")}</small></div>}
         </div>
+          {ready&&photo&&!busy&&!folderLoading&&!exporting&&!customOpen&&editorStatus&&
+            <div className={modelUnavailable&&!customLoading?'preview-recovery':'preview-status'} role="status">
+              {(customLoading||rendering)&&<LoaderCircle className="spin" size={14}/>}
+              {editorStatus}
+              {modelUnavailable&&!customLoading&&<>
+                {activeModel&&<button className="text-button" onClick={()=>void selectSavedCustomModel(customModelKey(activeModel),false,activeModel)}>{t('Retry')}</button>}
+                <button className="text-button" onClick={()=>{setCustomError('');setCustomOpen(true);}}>{t('Choose another model')}</button>
+                <button className="text-button" onClick={switchToBalanced}>{t('Use Balanced')}</button>
+              </>}
+            </div>}
           {ready&&photo&&!expanded&&<span className="preview-info">{`${croppedDimensions.width} × ${croppedDimensions.height} · ${(croppedDimensions.width*croppedDimensions.height/1e6).toFixed(1)} MP`}</span>}
         </div>
         {!video&&photo&&(photoInfo?.large||photoRetry||photoResolution!=='auto')&&<div className="large-photo-note" role="status"><div><strong>{photoRetry?t("Photo processing could not finish"):photoInfo?.large?t("Large photo"):t("Photo resolution")}</strong><span>{photoInfo?t("{0} MP · {1} MB. Export: {2} × {3}. ",[(photoInfo.sourceWidth*photoInfo.sourceHeight/1e6).toFixed(1),(photo.file.size/1024/1024).toFixed(0),photoInfo.exportWidth,photoInfo.exportHeight]):''}{photoRetry?t("Try reduced resolution; your original and edit settings are kept."):t("A small preview keeps editing responsive. Full resolution can use substantial memory.")}</span></div><label>{t("Resolution")}<select aria-label={t("Photo resolution")} value={photoResolution} disabled={exporting||saving} onChange={e=>reopenPhoto(e.target.value as PhotoResolution)}><option value="auto">{t("Auto")}</option><option value="full">{t("Full resolution")}</option><option value="reduced">{t("Reduced · up to 12 MP")}</option></select></label>{photoRetry&&<button className="button secondary" disabled={exporting||saving} onClick={()=>reopenPhoto('reduced')}>{t("Retry reduced")}</button>}</div>}
-        {video&&videoInfo&&<div className="video-timeline"><div className="video-timeline-controls"><button type="button" aria-label={t(previewPlaying?"Pause video preview":"Play video preview")} title={t(previewPlaying?"Pause video preview":"Play video preview")} disabled={!ready||exporting||rendering&&!previewPlaying} onClick={()=>previewPlaying?pauseVideoPreview():startVideoPreview()}>{previewPlaying?<Pause size={16}/>:<Play size={16}/>}</button><label><span>{t("Frame preview")} <output>{videoTime(previewTime)} / {videoTime(videoInfo.duration)}</output></span><input aria-label={t("Video position")} type="range" min={0} max={Math.max(0,videoInfo.duration-.001)} step={.04} value={previewTime} disabled={!ready||exporting} onPointerDown={pauseVideoPreview} onKeyDown={pauseVideoPreview} onChange={e=>{pauseVideoPreview();setPreviewTime(Number(e.target.value));}}/></label></div><small>{videoInfo.codec.toUpperCase()} · {videoPlan?.width??videoInfo.outputWidth} × {videoPlan?.height??videoInfo.outputHeight} {t("MP4 export · up to")} {Math.round(exportMode==='source'?(videoInfo.sourceFrameRate??videoInfo.frameRate):videoInfo.frameRate)} fps</small>{videoInfo.hdrToneMapped&&<small className="hdr-note">{t("HDR → SDR working copy. The original file is kept.")}</small>}</div>}
+        {video&&videoInfo&&<div className="video-timeline"><div className="video-timeline-controls"><button type="button" aria-label={t(previewPlaying?"Pause video preview":"Play video preview")} title={t(previewPlaying?"Pause video preview":"Play video preview")} disabled={modelUnavailable||!ready||exporting||rendering&&!previewPlaying} onClick={()=>previewPlaying?pauseVideoPreview():startVideoPreview()}>{previewPlaying?<Pause size={16}/>:<Play size={16}/>}</button><label><span>{t("Frame preview")} <output>{videoTime(previewTime)} / {videoTime(videoInfo.duration)}</output></span><input aria-label={t("Video position")} type="range" min={0} max={Math.max(0,videoInfo.duration-.001)} step={.04} value={previewTime} disabled={!ready||exporting} onPointerDown={pauseVideoPreview} onKeyDown={pauseVideoPreview} onChange={e=>{pauseVideoPreview();setPreviewTime(Number(e.target.value));}}/></label></div><small>{videoInfo.codec.toUpperCase()} · {videoPlan?.width??videoInfo.outputWidth} × {videoPlan?.height??videoInfo.outputHeight} {t("MP4 export · up to")} {Math.round(exportMode==='source'?(videoInfo.sourceFrameRate??videoInfo.frameRate):videoInfo.frameRate)} fps</small>{videoInfo.hdrToneMapped&&<small className="hdr-note">{t("HDR → SDR working copy. The original file is kept.")}</small>}</div>}
         <div className="workspace-bottom" onContextMenu={event=>event.preventDefault()}><div><button disabled={!ready} onPointerDown={()=>setShowOriginal(true)} onPointerUp={()=>setShowOriginal(false)} onPointerCancel={()=>setShowOriginal(false)} onBlur={()=>setShowOriginal(false)} onPointerLeave={()=>setShowOriginal(false)} onKeyDown={e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();setShowOriginal(true);}}} onKeyUp={()=>setShowOriginal(false)}>{t("Hold for original")}</button>{!expanded&&<><span className="tool-separator"/><button disabled={!ready||zoom<=1} aria-label={t("Zoom out")} onClick={()=>setZoom(z=>Math.max(1,z-.5))}><ZoomOut size={15}/></button><button disabled={!ready} aria-label={t("Fit")} onClick={()=>{setZoom(1);if(stage.current)stage.current.scrollTo({left:0,top:0});}}>{zoom===1?t("Fit"):`${Math.round(zoom*100)}%`}</button><button disabled={!ready||zoom>=4} aria-label={t("Zoom in")} onClick={()=>setZoom(z=>Math.min(4,z+.5))}><ZoomIn size={15}/></button>{expandButton}</>}</div></div>
       </section>
       <aside ref={controlsPanel} className="controls compact-controls"><div className="controls-top"><SlidersHorizontal size={16}/><span className="adjustments-label">{t("Adjustments")}</span><button className="adjustments-toggle" aria-label={t("Toggle adjustments")} aria-expanded={adjustmentsOpen} aria-controls="adjustment-settings" onClick={()=>setAdjustmentsOpen(!adjustmentsOpen)}><SlidersHorizontal size={15}/> {t("Adjustments")} <ChevronDown size={14}/></button><button disabled={!canEdit} onClick={reset} title={t("Reset all edits")} aria-label={t("Reset all edits")}><RotateCcw size={15}/></button></div>
@@ -1210,7 +1126,11 @@ export default function App() {
         <fieldset ref={controlBody} id="adjustment-settings" className="control-body" disabled={!canEdit}>
           <section id="control-panel-correction" role="tabpanel" aria-labelledby="control-tab-correction" className={`mobile-panel correction-panel ${controlTab==='correction'?'is-active':''}`}>
           <div id="control-subpanel-engine" role="tabpanel" aria-labelledby="control-subtab-engine" className={`mobile-subpanel engine-subpanel ${correctionTab==='engine'?'is-active':''}`}>
-          <details className="settings-group" open={narrowControls||undefined}><summary>{t("Correction Engine")} <ChevronDown size={14}/></summary><div className="group-content engine-details"><select aria-label={t("Correction engine")} value={recipe?.engine==='wave'?((()=>{const key=recipe.customModel?customModelKey(recipe.customModel):customModel?customModelKey(customModel):'';return savedModels.some(item=>item.id===key)?`custom:${key}`:'wave';})()):(recipe?.engine??'balanced')} onChange={e=>{const raw=e.target.value;if(raw==='wave-add'){setCustomCandidate(null);setCustomName('');setCustomError('');setSaveCustomOnDevice(true);setCustomOpen(true);return;}if(raw.startsWith('custom:')){void selectSavedCustomModel(raw.slice(7),true);return;}const engine=raw as Recipe['engine'];if(engine==='wave'&&!customModel){setCustomCandidate(null);setCustomName('');setCustomError('');setSaveCustomOnDevice(true);setCustomOpen(true);return;}if(analysis)update(r=>({...r,engine,...(isAIEngine(engine)?{}:{balancedAfterAI:undefined}),...(engine==='wave'&&customModel?{customModel}:{}),auto:suggest(analysis,r.hints,engine)}));}}><option value="balanced">{t("Balanced restoration")}</option><option value="baseline">{t("Original RGB heuristic")}</option><option value="wwe">{t("WWE-UIE · AI")}</option><option value="fivea">{t("Five A+ · AI")}</option><option value="shallow">{t("Shallow-UWnet · AI")}</option>{savedModels.length>0&&<optgroup label={t("Saved custom models")}>{savedModels.map(item=><option key={item.id} value={`custom:${item.id}`}>{item.config.name}</option>)}</optgroup>}{customModel&&!savedModels.some(item=>item.id===customModelKey(customModel))&&<option value="wave">{customModel.name}</option>}<option value="wave-add">{t("Add custom ONNX model…")}</option></select>{recipe?.cameraColour&&<div className="balanced-followup"><small>{t("Saved camera AI colour. No new inference is needed.")}</small><button className="text-button" onClick={()=>analysis&&update(r=>{const next={...r,auto:suggest(analysis,r.hints,r.engine)};delete next.cameraColour;return next;})}>{t("Use Balanced only")}</button></div>}{recipe&&isAIEngine(recipe.engine)&&<div className="balanced-followup"><label className="metadata-option"><input type="checkbox" aria-label={t("Balanced after AI")} checked={!!recipe.balancedAfterAI} disabled={video} onChange={e=>update(r=>({...r,...(e.target.checked?{balancedAfterAI:{strength:.3}}:{balancedAfterAI:undefined})}))}/>{t("Balanced after AI")}</label>{video?<small>{t("Available for photos only.")}</small>:<><small>{t("Balanced restoration follows the AI colour result at a modest blend.")}</small>{recipe.balancedAfterAI&&<Range defaultValue={30} identity={active??''} onPreviewState={state=>setRangePreviewState(active??'',state)} onCancel={()=>update(r=>restoreRangeFinish({...r,balancedAfterAI:{strength:recipe.balancedAfterAI!.strength}},recipe),false,active??'',true,true)} label={t("Balanced after AI strength")} value={Math.round(recipe.balancedAfterAI.strength*100)} min={0} max={100} unit="%" onStart={()=>checkpoint(active??'')} onChange={(v,preview)=>update(r=>r.balancedAfterAI?({...r,balancedAfterAI:{strength:v/100}}):r,false,active??'',!!preview)}/>}</>}</div>}{video&&recipe&&isAIEngine(recipe.engine)&&<div className="video-ai-options"><label>{t("Video correction")}<select aria-label={t("Video correction")} value={recipe.videoCorrection?.mode??'sampled'} onChange={e=>update(r=>({...r,videoCorrection:{mode:e.target.value as 'sampled'|'fixed',interval:r.videoCorrection?.interval??5,referenceTime:previewTime}}))}><option value="sampled">{t("Sampled AI colour")}</option><option value="fixed">{t("Fixed selected frame")}</option></select></label>{(recipe.videoCorrection?.mode??'sampled')==='sampled'?<label>{t("Sample every")}<select aria-label={t("AI sample interval")} value={recipe.videoCorrection?.interval??5} onChange={e=>update(r=>({...r,videoCorrection:{mode:'sampled',interval:Number(e.target.value) as 2|5|10,referenceTime:r.videoCorrection?.referenceTime??0}}))}><option value="2">{t("2 seconds · more analysis")}</option><option value="5">{t("5 seconds")}</option><option value="10">{t("10 seconds · less analysis")}</option></select></label>:<button className="text-button" onClick={()=>update(r=>({...r,videoCorrection:{mode:'fixed',interval:r.videoCorrection?.interval??5,referenceTime:previewTime}}))}>{t("Use current frame ({0})",[videoTime(previewTime)])}</button>}<small>{(recipe.videoCorrection?.mode??'sampled')==='fixed'?t("One AI colour correction from {0} for the entire clip.",[videoTime(recipe.videoCorrection?.referenceTime??0)]):t("Colour blends between samples; checks at sample points help avoid blending different scenes. Export analyses the remaining samples first.")} {t("This approximates AI colour, not local dehazing or denoising.")}</small></div>}{(customModel||rememberedModel||savedModels.length>0)&&<div className="model-actions"><button className="text-button" disabled={customLoading} onClick={()=>{setCustomCandidate(null);setCustomName('');setCustomError('');setSaveCustomOnDevice(true);setCustomOpen(true);}}>{t("Load another ONNX model")}</button>{(rememberedModel||savedModels.length>0)&&<button className="text-button" disabled={customLoading} onClick={()=>void forgetSavedModel()}>{t("Forget saved model")}</button>}</div>}{modelStatus&&<p role="status"><LoaderCircle className="spin" size={12}/> {message(modelStatus)}</p>}<p>{video?t("AI estimates global colour from sampled frames. Balanced and RGB use one edit across the clip."):recipe?.balancedAfterAI&&isAIEngine(recipe.engine)?t("AI colour correction runs locally. Strength and manual edits still apply; Balanced after AI also uses dive hints."):t("AI colour correction runs locally. Strength and manual edits still apply; dive hints affect Balanced restoration.")}</p></div></details>
+          <details className="settings-group" open={narrowControls||undefined}><summary>{t("Correction Engine")} <ChevronDown size={14}/></summary><div className="group-content engine-details"><select aria-label={t("Correction engine")} value={recipe?.engine==='wave'?((()=>{const key=recipe.customModel?customModelKey(recipe.customModel):customModel?customModelKey(customModel):'';return savedModels.some(item=>item.id===key)?`custom:${key}`:'wave';})()):(recipe?.engine??'balanced')} onChange={e=>{const raw=e.target.value;if(raw==='wave-add'){setCustomCandidate(null);setCustomName('');setCustomError('');setSaveCustomOnDevice(true);setCustomOpen(true);return;}if(raw.startsWith('custom:')){void selectSavedCustomModel(raw.slice(7),true);return;}const engine=raw as Recipe['engine'];if(engine==='wave'&&!customModel){setCustomCandidate(null);setCustomName('');setCustomError('');setSaveCustomOnDevice(true);setCustomOpen(true);return;}if(analysis)update(r=>({...r,engine,...(isAIEngine(engine)?{}:{balancedAfterAI:undefined}),...(engine==='wave'&&customModel?{customModel}:{}),auto:suggest(analysis,r.hints,engine)}));}}><option value="balanced">{t("Balanced restoration")}</option><option value="baseline">{t("Original RGB heuristic")}</option><option value="wwe">{t("WWE-UIE · AI")}</option><option value="fivea">{t("Five A+ · AI")}</option><option value="shallow">{t("Shallow-UWnet · AI")}</option>{savedModels.length>0&&<optgroup label={t("Saved custom models")}>{savedModels.map(item=><option key={item.id} value={`custom:${item.id}`}>{item.config.name}</option>)}</optgroup>}{customModel&&!savedModels.some(item=>item.id===customModelKey(customModel))&&<option value="wave">{customModel.name}</option>}<option value="wave-add">{t("Add custom ONNX model…")}</option></select>
+          {activeModel&&<div className="model-details"><strong>{activeModel.name}</strong>
+            <small>{t('Input range')} {activeModel.inputRange==='signed'?t('−1 to 1'):t('0 to 1')} · {t('Output range')} {activeModel.outputRange==='signed'?t('−1 to 1'):t('0 to 1')}</small>
+          </div>}
+          {recipe?.cameraColour&&<div className="balanced-followup"><small>{t("Saved camera AI colour. No new inference is needed.")}</small><button className="text-button" onClick={()=>analysis&&update(r=>{const next={...r,auto:suggest(analysis,r.hints,r.engine)};delete next.cameraColour;return next;})}>{t("Use Balanced only")}</button></div>}{recipe&&isAIEngine(recipe.engine)&&<div className="balanced-followup"><label className="metadata-option"><input type="checkbox" aria-label={t("Balanced after AI")} checked={!!recipe.balancedAfterAI} disabled={video} onChange={e=>update(r=>({...r,...(e.target.checked?{balancedAfterAI:{strength:.3}}:{balancedAfterAI:undefined})}))}/>{t("Balanced after AI")}</label>{video?<small>{t("Available for photos only.")}</small>:<><small>{t("Balanced restoration follows the AI colour result at a modest blend.")}</small>{recipe.balancedAfterAI&&<Range defaultValue={30} identity={active??''} onPreviewState={state=>setRangePreviewState(active??'',state)} onCancel={()=>update(r=>restoreRangeFinish({...r,balancedAfterAI:{strength:recipe.balancedAfterAI!.strength}},recipe),false,active??'',true,true)} label={t("Balanced after AI strength")} value={Math.round(recipe.balancedAfterAI.strength*100)} min={0} max={100} unit="%" onStart={()=>checkpoint(active??'')} onChange={(v,preview)=>update(r=>r.balancedAfterAI?({...r,balancedAfterAI:{strength:v/100}}):r,false,active??'',!!preview)}/>}</>}</div>}{video&&recipe&&isAIEngine(recipe.engine)&&<div className="video-ai-options"><label>{t("Video correction")}<select aria-label={t("Video correction")} value={recipe.videoCorrection?.mode??'sampled'} onChange={e=>update(r=>({...r,videoCorrection:{mode:e.target.value as 'sampled'|'fixed',interval:r.videoCorrection?.interval??5,referenceTime:previewTime}}))}><option value="sampled">{t("Sampled AI colour")}</option><option value="fixed">{t("Fixed selected frame")}</option></select></label>{(recipe.videoCorrection?.mode??'sampled')==='sampled'?<label>{t("Sample every")}<select aria-label={t("AI sample interval")} value={recipe.videoCorrection?.interval??5} onChange={e=>update(r=>({...r,videoCorrection:{mode:'sampled',interval:Number(e.target.value) as 2|5|10,referenceTime:r.videoCorrection?.referenceTime??0}}))}><option value="2">{t("2 seconds · more analysis")}</option><option value="5">{t("5 seconds")}</option><option value="10">{t("10 seconds · less analysis")}</option></select></label>:<button className="text-button" onClick={()=>update(r=>({...r,videoCorrection:{mode:'fixed',interval:r.videoCorrection?.interval??5,referenceTime:previewTime}}))}>{t("Use current frame ({0})",[videoTime(previewTime)])}</button>}<small>{(recipe.videoCorrection?.mode??'sampled')==='fixed'?t("One AI colour correction from {0} for the entire clip.",[videoTime(recipe.videoCorrection?.referenceTime??0)]):t("Colour blends between samples; checks at sample points help avoid blending different scenes. Export analyses the remaining samples first.")} {t("This approximates AI colour, not local dehazing or denoising.")}</small></div>}{(customModel||savedModels.length>0)&&<div className="model-actions"><button className="text-button" disabled={customLoading} onClick={()=>{setCustomCandidate(null);setCustomName('');setCustomError('');setSaveCustomOnDevice(true);setCustomOpen(true);}}>{t("Load another ONNX model")}</button>{(savedModels.length>0)&&<button className="text-button" disabled={customLoading} onClick={()=>void forgetSavedModel()}>{t("Forget saved model")}</button>}</div>}{modelStatus&&<p role="status"><LoaderCircle className="spin" size={12}/> {message(modelStatus)}</p>}<p>{video?t("AI estimates global colour from sampled frames. Balanced and RGB use one edit across the clip."):recipe?.balancedAfterAI&&isAIEngine(recipe.engine)?t("AI colour correction runs locally. Strength and manual edits still apply; Balanced after AI also uses dive hints."):t("AI colour correction runs locally. Strength and manual edits still apply; dive hints affect Balanced restoration.")}</p></div></details>
           <details className="settings-group" open><summary>{t("Restoration")} <ChevronDown size={14}/></summary><div className="group-content">
             <div className="restoration-row"><Range defaultValue={80} identity={active??''} onPreviewState={state=>setRangePreviewState(active??'',state)} onCancel={()=>update(r=>restoreRangeFinish({...r,strength:recipe?.strength??r.strength},recipe),false,active??'',true,true)} label={t("Restoration strength")} value={Math.round((recipe?.strength??.8)*100)} min={0} max={100} unit="%" onStart={()=>checkpoint(active??'')} onChange={(v,preview)=>update(r=>({...r,strength:v/100}),false,active??'',!!preview)}/><button className="button primary auto-button" onClick={()=>{if(analysis)update(r=>({...r,auto:suggest(analysis,r.hints,r.engine),strength:.8,manual:clone(DEFAULT_MANUAL),enhancement:undefined,adaptiveFinish:undefined,...(video?{videoCorrection:{...(r.videoCorrection??{mode:'sampled' as const,interval:5 as const}),referenceTime:previewTime}}:{})}));}}><Sparkles size={12}/> {t("Auto restore")}</button></div>
             {recipe&&<div className="analysis-note"><span>{t("Analysis")}</span><p className="suggestion">{message(recipe.auto.explanation)}</p></div>}
@@ -1242,8 +1162,8 @@ export default function App() {
             </div>
           </div></details>
           <div id="control-subpanel-effects" role="tabpanel" aria-labelledby="control-subtab-effects" className={`mobile-subpanel enhancement-subpanel effects-subpanel ${visibleEnhancementTab==='effects'?'is-active':''}`}>
-          {!video&&<details className="settings-group photo-enhancement enhancement-group" open><summary>{t('Effects')} <ChevronDown size={14}/></summary><div className="group-content"><div className="enhancement-actions"><button className={`button auto-enhance-button${autoEnhancementApplied?' is-applied':''}`} disabled={rendering} aria-pressed={autoEnhancementApplied} onClick={autoEnhance}>{autoEnhancementApplied?<Check size={14}/>:<Sparkles size={14}/>} {t('Auto enhance')}</button><button className="text-button" onClick={clearEffects}>{t('Clear enhancement')}</button></div><div className="fader-grid">{(['brightness','contrast','clarity','sharpness'] as const).map(key=><Range defaultValue={0} vertical key={key} identity={active??''} onPreviewState={state=>setRangePreviewState(active??'',state)} onCancel={()=>update(r=>{const next={...r};if(recipe?.enhancement)next.enhancement=clone(recipe.enhancement);else delete next.enhancement;return next;},false,active??'',true)} label={t({brightness:'Brightness',contrast:'Auto contrast',clarity:'Local contrast',sharpness:'Sharpness'}[key])} value={key==='contrast'&&photoFinishApplied&&recipe?.enhancement?.autoApplied===true?0:recipe?.enhancement?.[key]??0} min={key==='brightness'?-100:0} max={100} onStart={()=>checkpoint(active??'')} onChange={(value,preview)=>enhance(key,value,active??'',!!preview)}/>)}</div></div></details>}
-          {!video&&<details className="settings-group photo-finish-group" open><summary>{t('Photo finish')} <ChevronDown size={14}/></summary><div className="group-content"><p>{t('Optional colour and tone for photos.')}</p><div className="enhancement-actions photo-finish-choices"><button type="button" className={`button secondary${!recipe?.adaptiveFinish?' is-applied':''}`} aria-pressed={!recipe?.adaptiveFinish} disabled={!canEdit} onClick={()=>update(r=>{const next={...r};delete next.adaptiveFinish;return next;})}>{t('Off')}</button>{(['natural','vivid'] as const).map(look=><button type="button" key={look} className={`button secondary${recipe?.adaptiveFinish?.look===look?' is-applied':''}`} aria-pressed={recipe?.adaptiveFinish?.look===look} disabled={!canEdit||rendering} onClick={()=>updatePhotoFinish(look)}>{t(look==='natural'?'Natural':'Vivid')}</button>)}</div>{recipe?.adaptiveFinish&&<><Range identity={active??''} onPreviewState={state=>setRangePreviewState(active??'',state)} onCancel={()=>update(r=>r.adaptiveFinish&&recipe?.adaptiveFinish?({...r,adaptiveFinish:{...r.adaptiveFinish,amount:recipe.adaptiveFinish.amount}}):r,false,active??'',true)} label={t('Finish amount')} value={recipe.adaptiveFinish.amount} min={0} max={100} unit="%" disabled={!canEdit} onStart={()=>checkpoint(active??'')} onChange={(v,preview)=>setPhotoFinishAmount(v,active??'',!!preview)}/><div className="enhancement-actions photo-finish-update"><button type="button" className="text-button" disabled={!canEdit||rendering} onClick={()=>updatePhotoFinish(recipe.adaptiveFinish!.look,recipe.adaptiveFinish!.amount)}>{t('Update finish')}</button></div></>}</div></details>}
+          {!video&&<details className="settings-group photo-enhancement enhancement-group" open><summary>{t('Effects')} <ChevronDown size={14}/></summary><div className="group-content"><div className="enhancement-actions"><button className={`button auto-enhance-button${autoEnhancementApplied?' is-applied':''}`} disabled={modelUnavailable||rendering} aria-pressed={autoEnhancementApplied} onClick={autoEnhance}>{autoEnhancementApplied?<Check size={14}/>:<Sparkles size={14}/>} {t('Auto enhance')}</button><button className="text-button" onClick={clearEffects}>{t('Clear enhancement')}</button></div><div className="fader-grid">{(['brightness','contrast','clarity','sharpness'] as const).map(key=><Range defaultValue={0} vertical key={key} identity={active??''} onPreviewState={state=>setRangePreviewState(active??'',state)} onCancel={()=>update(r=>{const next={...r};if(recipe?.enhancement)next.enhancement=clone(recipe.enhancement);else delete next.enhancement;return next;},false,active??'',true)} label={t({brightness:'Brightness',contrast:'Auto contrast',clarity:'Local contrast',sharpness:'Sharpness'}[key])} value={key==='contrast'&&photoFinishApplied&&recipe?.enhancement?.autoApplied===true?0:recipe?.enhancement?.[key]??0} min={key==='brightness'?-100:0} max={100} onStart={()=>checkpoint(active??'')} onChange={(value,preview)=>enhance(key,value,active??'',!!preview)}/>)}</div></div></details>}
+          {!video&&<details className="settings-group photo-finish-group" open><summary>{t('Photo finish')} <ChevronDown size={14}/></summary><div className="group-content"><p>{t('Optional colour and tone for photos.')}</p><div className="enhancement-actions photo-finish-choices"><button type="button" className={`button secondary${!recipe?.adaptiveFinish?' is-applied':''}`} aria-pressed={!recipe?.adaptiveFinish} disabled={!canEdit} onClick={()=>update(r=>{const next={...r};delete next.adaptiveFinish;return next;})}>{t('Off')}</button>{(['natural','vivid'] as const).map(look=><button type="button" key={look} className={`button secondary${recipe?.adaptiveFinish?.look===look?' is-applied':''}`} aria-pressed={recipe?.adaptiveFinish?.look===look} disabled={modelUnavailable||!canEdit||rendering} onClick={()=>updatePhotoFinish(look)}>{t(look==='natural'?'Natural':'Vivid')}</button>)}</div>{recipe?.adaptiveFinish&&<><Range identity={active??''} onPreviewState={state=>setRangePreviewState(active??'',state)} onCancel={()=>update(r=>r.adaptiveFinish&&recipe?.adaptiveFinish?({...r,adaptiveFinish:{...r.adaptiveFinish,amount:recipe.adaptiveFinish.amount}}):r,false,active??'',true)} label={t('Finish amount')} value={recipe.adaptiveFinish.amount} min={0} max={100} unit="%" disabled={!canEdit} onStart={()=>checkpoint(active??'')} onChange={(v,preview)=>setPhotoFinishAmount(v,active??'',!!preview)}/><div className="enhancement-actions photo-finish-update"><button type="button" className="text-button" disabled={modelUnavailable||!canEdit||rendering} onClick={()=>updatePhotoFinish(recipe.adaptiveFinish!.look,recipe.adaptiveFinish!.amount)}>{t('Update finish')}</button></div></>}</div></details>}
           </div>
           <div className="manual-actions"><button className="text-button" onClick={()=>update(r=>({...r,manual:clone(DEFAULT_MANUAL),enhancement:undefined,adaptiveFinish:undefined}))}><RotateCcw size={12}/> {t("Reset manual edits")}</button></div>
           </section>
@@ -1260,12 +1180,17 @@ export default function App() {
     {clearCollectionOpen&&<div className="modal-shade"><div ref={clearDialogRef} className="export-dialog clear-dialog" role="dialog" aria-modal="true" aria-labelledby="clear-collection-title" aria-describedby="clear-collection-description" onKeyDown={e=>{if(e.key!=='Tab')return;const items=Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),[tabindex="0"]'));if(!items.length)return;const first=items[0],last=items[items.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}}><h2 id="clear-collection-title">{t("Clear collection?")}</h2><p id="clear-collection-description">{capabilities.nativeCamera?t("On iOS, clearing hides camera captures and removes imported app copies and edits. Private camera originals stay in the app; exported files and Photos copies stay untouched. Restore hidden captures in Settings."):t("Removes thumbnails, app copies and saved edits. Original and exported files stay untouched.")}</p>{clearError&&<p className="clear-error" role="alert">{message(clearError)}</p>}<div className="clear-actions"><button ref={clearCancelRef} className="button secondary" disabled={clearingCollection} onClick={closeClearCollection}>{t("Cancel")}</button><button className="button primary" disabled={clearBlocked||clearingCollection} onClick={()=>void clearCollection()}>{clearingCollection?t("Clearing…"):t("Clear collection")}</button></div></div></div>}
     {saveDialog&&<div className="modal-shade"><div className="export-dialog save-dialog" role="dialog" aria-modal="true" aria-labelledby="save-title"><h2 id="save-title">{t("Save as")}</h2><label>{t("Filename")}<input aria-label={t("Export filename")} value={saveName} onChange={e=>setSaveName(e.target.value)}/></label><p>{outputFolder?t("Folder: {0}",[outputFolder.name]):t("Choose a folder to save your restored file.")} {t("Existing names get a number.")}</p><button className="button primary" disabled={!saveName.trim()||exporting} onClick={()=>exportPhoto(true)}>{outputFolder?t("Save copy"):t("Choose folder and save")}</button>{outputFolder&&<button className="button secondary" disabled={exporting} onClick={()=>exportPhoto(true,true)}>{t("Choose another folder…")}</button>}<button className="button secondary" disabled={exporting} onClick={()=>setSaveDialog(false)}>{t("Cancel")}</button></div></div>}
     {iosWebSave&&<div className="modal-shade"><div className="export-dialog save-dialog" role="dialog" aria-modal="true" aria-labelledby="ios-save-title"><h2 id="ios-save-title">{t("Share or save…")}</h2><p>{iosWebSave.name}</p><p>{t("Choose a destination from the iOS share sheet.")}</p><button className="button primary" type="button" disabled={saving||exporting} onClick={()=>void confirmIOSWebSave()}>{t("Share now")}</button><button className="button secondary" type="button" disabled={saving||exporting} onClick={()=>setIosWebSave(null)}>{t("Cancel")}</button></div></div>}
-    {customOpen&&<div className="modal-shade"><div className="export-dialog research-dialog" role="dialog" aria-modal="true" aria-labelledby="custom-title"><h2 id="custom-title">{t("Load other ONNX model")}</h2><p>{t("Choose a self-contained RGB image-to-image model (up to 64 MB). This adapter supports one float32 NCHW input and output at 256 × 256. Other layouts, sizes, extra inputs and super-resolution models need a different adapter.")}</p><p>{t("Use the model’s documented colour ranges below. Save it on this device to reuse it across sessions, or uncheck to use it for this session only.")}</p>{recipe?.customModel&&<p>{t("Recipe model:")} {recipe.customModel.name}</p>}<label>{t("ONNX file")}<input aria-label={t("ONNX model file")} type="file" accept=".onnx" disabled={customLoading} onChange={e=>{const file=e.target.files?.[0]??null;if(file){modelSelectionStarted.current=true;setCustomName(file.name.replace(/\.onnx$/i,''));}setCustomCandidate(file);setCustomError('');}}/></label><label>{t("Model name")}<input type="text" maxLength={255} aria-label={t("Model name")} value={customName} disabled={customLoading} placeholder={customCandidate?.name.replace(/\.onnx$/i,'')??t("Custom model")} onChange={e=>setCustomName(e.target.value)}/></label><div className="context-grid"><label>{t("Input range")}<select aria-label={t("Model input range")} value={inputRange} disabled={customLoading} onChange={e=>setInputRange(e.target.value as 'unit'|'signed')}><option value="unit">{t("0 to 1")}</option><option value="signed">{t("−1 to 1")}</option></select></label><label>{t("Output range")}<select aria-label={t("Model output range")} value={outputRange} disabled={customLoading} onChange={e=>setOutputRange(e.target.value as 'unit'|'signed')}><option value="unit">{t("0 to 1")}</option><option value="signed">{t("−1 to 1")}</option></select></label></div><label className="research-consent"><input type="checkbox" checked={saveCustomOnDevice} disabled={customLoading} onChange={e=>setSaveCustomOnDevice(e.target.checked)}/> {t("Save on this device")}</label><label className="research-consent"><input type="checkbox" checked={customAccepted} disabled={customLoading} onChange={e=>setCustomAccepted(e.target.checked)}/> {t("I have permission to use this model and will follow its licence.")}</label>{customError&&<p className="model-error" role="alert">{message(customError)}</p>}<button className="button primary" disabled={!customAccepted||!customCandidate||customLoading} onClick={()=>{if(!customCandidate)return;const modelName=(customName.trim()||customCandidate.name).slice(0,255);setCustomError('');setCustomLoading(true);pendingModelBlob.current=customCandidate;pendingModelRestore.current=false;pendingCustomSave.current=saveCustomOnDevice;applyCustomModel.current=!!activeRef.current;pendingCustomCommand.current={type:'custom-model',permission:true,blob:customCandidate,name:modelName,inputRange,outputRange};if(photoProcessor.current)photoProcessor.current.postMessage({...pendingCustomCommand.current,gen:generation.current});}}>{customLoading?t("Validating model…"):saveCustomOnDevice?t("Save & load model"):t("Load model")}</button><button className="button secondary" disabled={customLoading} onClick={cancelCustom}>{t("Cancel")}</button></div></div>}
+    {customOpen&&<div className="modal-shade"><div className="export-dialog research-dialog" role="dialog" aria-modal="true" aria-labelledby="custom-title"><h2 id="custom-title">{t("Load other ONNX model")}</h2><p>{t("Choose a self-contained RGB image-to-image model (up to 64 MB). This adapter supports one float32 NCHW input and output at 256 × 256. Other layouts, sizes, extra inputs and super-resolution models need a different adapter.")}</p><p>{t("Use the model’s documented colour ranges below. Save it on this device to reuse it across sessions, or uncheck to use it for this session only.")}</p>{recipe?.customModel&&<p>{t("Recipe model:")} {recipe.customModel.name}</p>}<label>{t("ONNX file")}<input ref={modelPicker} aria-label={t("ONNX model file")} type="file" accept=".onnx" disabled={customLoading} onChange={e=>{const file=e.target.files?.[0]??null;if(file){setRetryModel(null);e.target.value='';setCustomName(file.name.replace(/\.onnx$/i,''));}setCustomCandidate(file);setCustomError('');}}/></label><label>{t("Model name")}<input type="text" maxLength={255} aria-label={t("Model name")} value={customName} disabled={customLoading} placeholder={customCandidate?.name.replace(/\.onnx$/i,'')??t("Custom model")} onChange={e=>setCustomName(e.target.value)}/></label><div className="context-grid"><label>{t("Input range")}<select aria-label={t("Model input range")} value={inputRange} disabled={customLoading} onChange={e=>setInputRange(e.target.value as 'unit'|'signed')}><option value="unit">{t("0 to 1")}</option><option value="signed">{t("−1 to 1")}</option></select></label><label>{t("Output range")}<select aria-label={t("Model output range")} value={outputRange} disabled={customLoading} onChange={e=>setOutputRange(e.target.value as 'unit'|'signed')}><option value="unit">{t("0 to 1")}</option><option value="signed">{t("−1 to 1")}</option></select></label></div><label className="research-consent"><input type="checkbox" checked={saveCustomOnDevice} disabled={customLoading} onChange={e=>setSaveCustomOnDevice(e.target.checked)}/> {t("Save on this device")}</label><label className="research-consent"><input type="checkbox" checked={customAccepted} disabled={customLoading} onChange={e=>setCustomAccepted(e.target.checked)}/> {t("I have permission to use this model and will follow its licence.")}</label>{customError&&<div className="model-error" role="alert"><p>{message(customError)}</p>
+      <div className="recovery-actions">
+        {retryModel&&<button className="button secondary" disabled={customLoading} onClick={()=>void selectSavedCustomModel(retryModel.id,retryModel.apply)}>{t('Retry')}</button>}
+        <button className="button secondary" disabled={customLoading} onClick={()=>modelPicker.current?.click()}>{t('Choose another model')}</button>
+        {analysis&&<button className="button secondary" disabled={customLoading} onClick={switchToBalanced}>{t('Use Balanced')}</button>}
+      </div></div>}<button className="button primary" disabled={!customAccepted||!customCandidate||customLoading} onClick={()=>{if(!customCandidate)return;const modelName=(customName.trim()||customCandidate.name).slice(0,255);void loadModel(worker.current??photoProcessor.current,generation.current,{file:customCandidate,candidate:{name:modelName,inputRange,outputRange},save:saveCustomOnDevice},applyModelToSelection());}}>{customLoading?t("Validating model…"):saveCustomOnDevice?t("Save & load model"):t("Load model")}</button><button className="button secondary" disabled={customLoading} onClick={cancelCustom}>{t("Cancel")}</button></div></div>}
     {storageWarning&&<div className="storage-warning" role="status">{t("Local storage is unavailable or full. Export your edits before closing.")}<button aria-label={t("Dismiss storage warning")} onClick={()=>setStorageWarning(false)}><X size={14}/></button></div>}
     {notice&&<div className="toast" role="status"><span>{message(notice)}</span><button aria-label={t("Dismiss message")} onClick={()=>setNotice('')}><X size={15}/></button></div>}
     {hdrConverting&&<div className="modal-shade"><div className="export-dialog" role="dialog" aria-modal="true" aria-labelledby="hdr-conversion-title"><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}icon-192.png`} alt=""/></span><h2 id="hdr-conversion-title">{t("Converting HDR video to SDR")}</h2><p>{t("Preparing HDR video…")}</p><progress max="100" value={hdrProgress}/><span>{hdrProgress}%</span><button className="button secondary" onClick={()=>void cancelHdrWorkingCopy()}>{t("Cancel conversion")}</button></div></div>}
-    {exporting&&<div className="modal-shade"><div className="export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title"><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}icon-192.png`} alt=""/></span><h2 id="export-title">{t("Exporting")} {video?t("video"):t("photo")}</h2><p>{saving?(exportTarget.current?.share?t("Preparing file to share…"):t("Saving your restored file…")):video?t("Processing video frames locally. Keep this app open."):t("Rendering your photo at the selected resolution.")}</p><progress max="100" value={progress}/><span>{progress}%</span><button className="button secondary" disabled={saving} onClick={cancelExport}>{t("Cancel export")}</button></div></div>}
-  </div>{batchOpen&&<BatchDialog platform={capabilities.platform} initialEngine={recipe?.engine??'wwe'} custom={customFile&&customModel?{file:customFile,config:customModel}:undefined} savedModels={savedModels} loadSavedModel={loadSavedModelForBatch} onSavingChange={isSaving=>{batchSavingRef.current=isSaving;}} resolution={photoResolution} device={photoDevice} onClose={()=>{batchSavingRef.current=false;setBatchOpen(false);}}/>}{cropOpen&&editedCanvas.current&&<CropDialog canvas={editedCanvas.current} sourceWidth={dimensions[0]} sourceHeight={dimensions[1]} initial={recipe?.crop} onClose={()=>setCropOpen(false)} onApply={crop=>{const previous=recipe?.crop??{x:0,y:0,width:1,height:1};if(cropTarget.current===activeRef.current&&canEdit&&(['x','y','width','height'] as const).some(key=>crop[key]!==previous[key])){update(r=>{const next={...r};if(crop.x===0&&crop.y===0&&crop.width===1&&crop.height===1)delete next.crop;else next.crop=crop;return next;});setZoom(1);}setCropOpen(false);}}/>}{about&&!settingsOpen&&<About onClose={closeAbout} customModel={customModel} onOpenSettings={()=>setSettingsOpen(true)}/>}
+    {exporting&&<div className="modal-shade"><div className="export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title"><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}icon-192.png`} alt=""/></span><h2 id="export-title" role="status">{saving?t("Saving…"):<>{t("Exporting")} {video?t("video"):t("photo")}</>}</h2><p>{saving?(exportTarget.current?.share?t("Preparing file to share…"):t("Saving your restored file…")):video?t("Processing video frames locally. Keep this app open."):t("Rendering your photo at the selected resolution.")}</p><progress aria-labelledby="export-title" max="100" value={saving?undefined:progress}/>{!saving&&<span>{progress}%</span>}<button className="button secondary" disabled={saving} onClick={cancelExport}>{t("Cancel export")}</button></div></div>}
+  </div>{batchOpen&&<BatchDialog closeRef={batchDialogRef} platform={capabilities.platform} initialEngine={recipe?.engine??'wwe'} custom={customFile&&customModel?{file:customFile,config:customModel}:undefined} savedModels={savedModels} loadSavedModel={loadSavedModelForBatch} onSavingChange={isSaving=>{batchSavingRef.current=isSaving;}} resolution={photoResolution} device={photoDevice} onClose={()=>{batchSavingRef.current=false;setBatchOpen(false);}}/>}{cropOpen&&editedCanvas.current&&<CropDialog canvas={editedCanvas.current} sourceWidth={dimensions[0]} sourceHeight={dimensions[1]} initial={recipe?.crop} onClose={()=>setCropOpen(false)} onApply={crop=>{const previous=recipe?.crop??{x:0,y:0,width:1,height:1};if(cropTarget.current===activeRef.current&&canEdit&&(['x','y','width','height'] as const).some(key=>crop[key]!==previous[key])){update(r=>{const next={...r};if(crop.x===0&&crop.y===0&&crop.width===1&&crop.height===1)delete next.crop;else next.crop=crop;return next;});setZoom(1);}setCropOpen(false);}}/>}{about&&!settingsOpen&&<About onClose={closeAbout} customModel={customModel} onOpenSettings={()=>setSettingsOpen(true)}/>}
   {settingsOpen&&<Settings parentAbout={about} onClose={closeSettings} onRestoreCamera={restoreCameraCollection} onRestoreIOSCaptures={restoreIOSPrivateCaptures} onDeleteIOSCaptures={deleteIOSPrivateCaptures} restoringCamera={cameraArchiveBusy} savedModels={savedModels} activeCustomModel={customModel} onAddCustomModel={()=>{setSettingsOpen(false);setCustomCandidate(null);setCustomName('');setCustomError('');setSaveCustomOnDevice(true);setCustomOpen(true);}} onRenameCustomModel={handleRenameCustomModel} onDeleteCustomModel={handleDeleteCustomModel}/>}{cameraOpen&&<Camera ref={cameraRef} onClose={()=>{if(cameraLastCapture.current)setActive(cameraLastCapture.current);setCameraOpen(false);}} onCapture={saveCameraCapture}/>}</>;
 }
 

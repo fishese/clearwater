@@ -1,0 +1,58 @@
+.editor-status-description {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+}
+.preview-status,.preview-recovery {
+  position:absolute; z-index:5; bottom:8px; left:50%; transform:translateX(-50%);
+  display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap;
+  width:max-content; max-width:calc(100% - 16px); padding:7px 12px;
+  border:1px solid var(--border); border-radius:12px; background:#112d2bf5;
+  font-size:12px; color:#ecfff7; box-shadow:0 2px 12px #0003;
+}
+.preview-status {pointer-events:none;animation:preview-appear .14s .18s backwards}
+@keyframes preview-appear {from{opacity:0}}
+.preview-recovery {max-height:95%;overflow:auto}
+.recovery-actions {display:flex;gap:8px;flex-wrap:wrap}
+.recovery-actions .button {flex:1 1 auto}
+.model-details {display:grid;gap:4px;font-size:13px;overflow-wrap:anywhere}
+.model-details small {color:#b9d9d2}
+.editor-preview :is(button, select, summary, a, input[type=file]):focus-visible,
+.editor-preview label:has(input[type=file]:focus-visible) {
+  outline:2px solid var(--jade);outline-offset:2px;
+}
+@media (pointer:coarse), (max-width:900px) {
+  .editor-preview :is(.model-actions,.recovery-actions,.preview-recovery,.preset-actions,.export-section,.enhancement-actions,.research-dialog) :is(button,select,input[type=file]),
+  .editor-preview .compact-controls summary,.editor-preview .engine-details select {
+    min-height:44px;
+  }
+  .editor-preview .top-actions .button {min-height:44px;min-width:44px}
+  .editor-preview .photo-navigation button {min-height:44px;min-width:44px}
+  .editor-preview .research-dialog {max-height:90dvh;overflow-y:auto}
+}
+@media (prefers-reduced-motion:reduce) {
+  .preview-status {animation:none}
+}
+
+@media(max-width:850px){
+  .editor-preview .top-actions .button {font-size:0;gap:0;padding:0;width:44px}
+  .editor-preview .top-actions .button span,.editor-preview .top-actions .private-note {display:none}
+  .editor-preview .topbar {gap:4px;padding-inline:6px}
+  .editor-preview .top-actions {gap:4px}
+  .editor-preview .brand-cluster {gap:2px}
+  .editor-preview .brand-cluster :is(.app-update,.settings-launch) {height:44px;width:44px}
+}
+@media(max-width:550px){
+  .editor-preview .brand-cluster .brand>span:last-child {display:none}
+}
+@media(max-width:390px){
+  .editor-preview .top-actions,.editor-preview .brand-cluster {gap:0}
+  .editor-preview .topbar {padding-inline:2px;gap:0}
+}
+@media(max-width:359px),(max-width:389px) and (pointer:coarse){
+  .editor-preview .topbar:has(.top-actions button:nth-of-type(5)) {height:auto;flex-wrap:wrap;padding-inline:8px}
+  .editor-preview .topbar:has(.top-actions button:nth-of-type(5)) .brand-cluster {width:100%;gap:6px}
+  .editor-preview .topbar:has(.top-actions button:nth-of-type(5)) .brand {margin-right:auto}
+  .editor-preview .topbar:has(.top-actions button:nth-of-type(5)) .brand>span:last-child {display:inline}
+  .editor-preview .topbar:has(.top-actions button:nth-of-type(5)) .top-actions {width:100%;justify-content:space-between}
+  .editor-preview .topbar:has(.top-actions button:nth-of-type(5)) .web-update-hint {left:auto;right:-44px}
+  .editor-preview .topbar:has(.top-actions button:nth-of-type(5)) .web-update-hint::before {left:auto;right:60px}
+}

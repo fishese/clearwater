@@ -49,7 +49,8 @@ ctx.onmessage=async({data})=>{
  const platform:MediaPlatform=isMediaPlatform(data.platform)?data.platform:currentMediaPlatform();
  let opening:Input|undefined;
  try {
-  if(type==='custom-model'){customTask=aiQueue.catch(()=>{}).then(async()=>{const {loadCustomModel}=await import('./models');customModel=await loadCustomModel(data);return customModel;});aiQueue=customTask;const config=await customTask;if(!data.silent)send({type:'custom-ready',gen,config});return;}
+  if(type==='custom-model'){const attempt=aiQueue.catch(()=>{}).then(async()=>{const {loadCustomModel}=await import('./models');customModel=await loadCustomModel(data);return customModel;});aiQueue=attempt;customTask=attempt.catch(()=>{});
+      const config=await attempt;if(!data.silent)send({type:'custom-ready',gen,request,config});return;}
   if(type==='cancel'){generation=gen;await conversion?.cancel();return;}
   if(type==='unload'){generation=gen;lastRequest++;nodes.clear();pendingNodes.clear();const previous=input,pending=conversion;input=undefined;track=undefined;sink=undefined;pixels=undefined;info=undefined;frameTime=-1;start=0;if(pending)await bounded(pending.cancel(),10000,'Video export cancellation timed out.').catch(()=>{});previous?.dispose();return;}
   if(type==='load'){
@@ -136,5 +137,5 @@ ctx.onmessage=async({data})=>{
    catch(error){await current.cancel().catch(cancelError=>{console.error(cancelError);});throw error;}
    finally{clearInterval(watchdog);if(conversion===current)conversion=undefined;canvas.width=canvas.height=1;}
   }
- }catch(error){if(type==='custom-model'&&data.silent)return;opening?.dispose();if(error instanceof VideoTransientError){console.error(error);if(gen===generation)send({type:'error',gen,request,operation:type,message:error.message,retryable:true});return;}const classified=classifyMediaFailure(error,platform,type==='export'?'export':'load');const limit=classified instanceof PlatformLimitError?classified:undefined;const message=classified instanceof Error?classified.message:'This video could not be processed.';if(gen===generation)send({type:'error',gen,request,operation:type,message,retryable:false,...(limit?{code:limit.code,actual:limit.actual,limit:limit.limit,platform:limit.platform}:{})});}
+ }catch(error){if(type==='custom-model'){if(!data.silent)send({type:'error',gen,request,operation:type,message:error instanceof Error?error.message:'Could not load this ONNX file. Use a compatible self-contained image model.'});return;}opening?.dispose();if(error instanceof VideoTransientError){console.error(error);if(gen===generation)send({type:'error',gen,request,operation:type,message:error.message,retryable:true});return;}const classified=classifyMediaFailure(error,platform,type==='export'?'export':'load');const limit=classified instanceof PlatformLimitError?classified:undefined;const message=classified instanceof Error?classified.message:'This video could not be processed.';if(gen===generation)send({type:'error',gen,request,operation:type,message,retryable:false,...(limit?{code:limit.code,actual:limit.actual,limit:limit.limit,platform:limit.platform}:{})});}
 };

@@ -30,8 +30,9 @@ try{
  if(process.env.CHECK_OFFLINE==='1')await context.setOffline(false);
  await choose('fivea');await exportVideo('sampled-fivea.mp4');
  // A bundled unit-range file, loaded with signed ranges, checks the generic adapter.
- await engine.selectOption('wave');await page.getByLabel('ONNX model file',{exact:true}).setInputFiles(resolve(root,'editor/public/models/shallow.onnx'));
+ await engine.selectOption('wave-add');await page.getByLabel('ONNX model file',{exact:true}).setInputFiles(resolve(root,'editor/public/models/shallow.onnx'));
  await page.getByLabel('Model input range',{exact:true}).selectOption('signed');await page.getByLabel('Model output range',{exact:true}).selectOption('signed');
+ await page.getByLabel('Save on this device',{exact:true}).uncheck();
  await page.getByRole('checkbox',{name:/I have permission/}).check();await page.getByRole('button',{name:'Load model',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden',timeout:120000});await page.waitForTimeout(100);await ready();
  await exportVideo('sampled-custom.mp4');
  await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.setViewportSize({width:1440,height:900});

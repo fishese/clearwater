@@ -922,5 +922,18 @@
   "The Windows and macOS apps include all supplied models offline and support linked videos up to 1 GiB / 15 minutes. Windows SmartScreen or macOS Gatekeeper may warn because these builds are unsigned. The macOS build has not been tested on physical hardware yet.": "The Windows and macOS apps include all supplied models offline and support linked videos up to 1 GiB / 15 minutes. Windows SmartScreen or macOS Gatekeeper may warn because these builds are unsigned. The macOS build has not been tested on physical hardware yet.",
   "Windows installer (x64)": "Windows installer (x64)",
   "Windows portable (x64)": "Windows portable (x64)",
-  "macOS Apple Silicon (DMG)": "macOS Apple Silicon (DMG)"
+  "macOS Apple Silicon (DMG)": "macOS Apple Silicon (DMG)",
+  "Retry": "Retry",
+  "Choose another model": "Choose another model",
+  "Use Balanced": "Use Balanced",
+  "This edit needs its custom model.": "This edit needs its custom model.",
+  "Updating preview…": "Updating preview…",
+  "Stop processing and close?": "Stop processing and close?",
+  "Close and discard this ZIP?": "Close and discard this ZIP?",
+  "Stop processing photos?": "Stop processing photos?",
+  "Batch cancelled.": "Batch cancelled.",
+  "Keep photo metadata": "Keep photo metadata",
+  "{0} succeeded · {1} failed · {2} skipped · {3} remaining": "{0} succeeded · {1} failed · {2} skipped · {3} remaining",
+  "Retry failed photos": "Retry failed photos",
+  "Go back": "Go back"
 }

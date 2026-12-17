@@ -15,6 +15,17 @@ describe('batch ZIP',()=>{
     expect(view.getUint32(directory,true)).toBe(0x02014b50);
     expect(view.getUint32(directory+42,true)).toBe(0);
   });
+  it('keeps completed entries when a failed photo is retried after download',async()=>{
+    const zip=new BatchZip(10000);
+    await zip.add('first.jpg',new Blob(['first']));
+    const partial=zip.snapshot();
+    await zip.add('retry.jpg',new Blob(['retry']));
+    const complete=zip.finish();
+    for(const [archive,count] of [[partial,1],[complete,2]] as const){
+      const bytes=await archive.arrayBuffer();
+      expect(new DataView(bytes).getUint16(bytes.byteLength-12,true)).toBe(count);
+    }
+  });
   it('rejects unsafe or duplicate names and respects the actual ZIP size limit',async()=>{
     const zip=new BatchZip(130);
     await expect(zip.add('../outside.jpg',new Blob(['x']))).rejects.toThrow('Invalid ZIP filename');

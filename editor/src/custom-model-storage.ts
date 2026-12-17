@@ -2,9 +2,10 @@ import type {CustomModel} from './core/types';
 import {isAndroid,readRememberedAndroidModel,saveRememberedAndroidModel,clearRememberedAndroidModelFile,forgetRememberedAndroidModel} from './native';
 
 const DB='clearwater-custom-model';
-const DB_VERSION=2;
+const DB_VERSION=3;
 const STORE='model';
 const MODELS_STORE='models';
+const METADATA_STORE='model-metadata';
 const MAX_SAVED_MODELS=10;
 const MAX_MODEL_BYTES=64*1024*1024;
 
@@ -21,8 +22,8 @@ function validConfig(value:unknown):value is CustomModel {
  return !!model&&typeof model.sha256==='string'&&/^[a-f0-9]{64}$/.test(model.sha256)&&typeof model.name==='string'&&model.name.length<=255&&['unit','signed'].includes(model.inputRange)&&['unit','signed'].includes(model.outputRange);
 }
 
-function validStoredRecord(value:unknown):value is StoredCustomModelRecord {
- const record=value as StoredCustomModelRecord|null;
+function validStoredRecord(value:unknown):value is SavedCustomModel {
+ const record=value as SavedCustomModel|null;
  return !!record&&typeof record.id==='string'&&record.id.length>0&&validConfig(record.config)&&record.config.name.trim().length>0;
 }
 
@@ -35,14 +36,35 @@ function toSavedCustomModel(record:StoredCustomModelRecord):SavedCustomModel{
 function openModelDb():Promise<IDBDatabase>{
  return new Promise((resolve,reject)=>{
   const request=indexedDB.open(DB,DB_VERSION);
+  let blocked=false;
   request.onupgradeneeded=()=>{
    const db=request.result;
    if(!db.objectStoreNames.contains(STORE))db.createObjectStore(STORE);
-   if(!db.objectStoreNames.contains(MODELS_STORE))db.createObjectStore(MODELS_STORE,{keyPath:'id'});
+   const hasModels=db.objectStoreNames.contains(MODELS_STORE);
+   if(!hasModels)db.createObjectStore(MODELS_STORE,{keyPath:'id'});
+   const metadata=db.createObjectStore(METADATA_STORE,{keyPath:'id'});
+   if(hasModels){
+    const cursorRequest=request.transaction!.objectStore(MODELS_STORE).openCursor();
+    cursorRequest.onsuccess=()=>{
+     const cursor=cursorRequest.result;
+     if(!cursor)return;
+     const record=cursor.value as StoredCustomModelRecord;
+     if(validStoredRecord(record))metadata.put(toSavedCustomModel(record));
+     cursor.continue();
+    };
+   }
   };
-  request.onsuccess=()=>resolve(request.result);
+  request.onsuccess=()=>{
+   const db=request.result;
+   if(blocked){db.close();return;}
+   db.onversionchange=()=>db.close();
+   resolve(db);
+  };
   request.onerror=()=>reject(request.error??new Error('Could not open custom model storage.'));
-  request.onblocked=()=>reject(new Error('Saved custom model storage is busy in another tab.'));
+  request.onblocked=()=>{
+   blocked=true;
+   reject(new Error('Saved custom model storage is busy in another tab.'));
+  };
  });
 }
 
@@ -95,30 +117,30 @@ async function runTransaction<T>(
  });
 }
 
-async function request<T>(mode:IDBTransactionMode,run:(store:IDBObjectStore)=>IDBRequest<T>):Promise<T>{
- return runTransaction(STORE,mode,tx=>{
-  const r=run(tx.objectStore(STORE));
+async function request<T>(mode:IDBTransactionMode,run:(store:IDBObjectStore)=>IDBRequest<T>,storeName=STORE):Promise<T>{
+ return runTransaction(storeName,mode,tx=>{
+  const r=run(tx.objectStore(storeName));
   let result:T;
   r.onsuccess=()=>{result=r.result;};
   return ()=>result;
  });
 }
 
+function sortedModels(rows:unknown[]):SavedCustomModel[]{
+ return rows.filter(validStoredRecord).sort((a,b)=>b.savedAt-a.savedAt);
+}
+
+function writeModel(tx:IDBTransaction,metadata:SavedCustomModel,blob:Blob){
+ tx.objectStore(METADATA_STORE).put(metadata);
+ tx.objectStore(MODELS_STORE).put({id:metadata.id,blob});
+}
+
 export async function listSavedCustomModels():Promise<SavedCustomModel[]>{
- const {models,legacy}=await runTransaction([MODELS_STORE,STORE],'readonly',tx=>{
-  const modelsReq=tx.objectStore(MODELS_STORE).getAll();
-  const legacyReq=tx.objectStore(STORE).get('current');
-  let rows:unknown[]=[];
-  let current:unknown;
-  modelsReq.onsuccess=()=>{rows=Array.isArray(modelsReq.result)?modelsReq.result:[];};
-  legacyReq.onsuccess=()=>{current=legacyReq.result;};
-  return ()=>({models:rows,legacy:current});
- });
- const validModels=models.filter(validStoredRecord).map(toSavedCustomModel).sort((a,b)=>b.savedAt-a.savedAt);
- if(validModels.length>0||models.length>0)return validModels;
+ const models=await request('readonly',store=>store.getAll(),METADATA_STORE);
+ if(models.length>0)return sortedModels(models);
 
  let candidate:RememberedCustomModel|null=null;
- const legacyRecord=legacy as {config?:unknown;blob?:unknown}|undefined;
+ const legacyRecord=await request('readonly',store=>store.get('current')) as {config?:unknown;blob?:unknown}|undefined;
  if(legacyRecord&&validConfig(legacyRecord.config)&&legacyRecord.config.name.trim().length>0&&legacyRecord.blob instanceof Blob&&legacyRecord.blob.size>0&&legacyRecord.blob.size<=MAX_MODEL_BYTES){
   candidate={config:legacyRecord.config,blob:legacyRecord.blob};
  }else if(isAndroid()){
@@ -130,39 +152,39 @@ export async function listSavedCustomModels():Promise<SavedCustomModel[]>{
  if(!candidate||!candidate.blob)return [];
 
  const migratedConfig:CustomModel={...candidate.config,name:candidate.config.name.trim()};
- const migrated:StoredCustomModelRecord={
+ const migrated:SavedCustomModel={
   id:customModelKey(migratedConfig),
   config:migratedConfig,
-  blob:candidate.blob,
   size:candidate.blob.size,
   savedAt:Date.now(),
  };
- const stored=await runTransaction(MODELS_STORE,'readwrite',tx=>{
-  const store=tx.objectStore(MODELS_STORE);
+ const blob=candidate.blob;
+ return runTransaction([METADATA_STORE,MODELS_STORE],'readwrite',tx=>{
+  const store=tx.objectStore(METADATA_STORE);
   const existingReq=store.getAll();
   let rows:unknown[]=[];
   existingReq.onsuccess=()=>{
-   rows=Array.isArray(existingReq.result)?existingReq.result:[];
+   rows=existingReq.result;
    if(rows.length===0){
-    store.put(migrated);
+    writeModel(tx,migrated,blob);
     rows=[migrated];
    }
   };
-  return ()=>rows.filter(validStoredRecord).map(toSavedCustomModel).sort((a,b)=>b.savedAt-a.savedAt);
+  return ()=>sortedModels(rows);
  });
- return stored;
 }
 
 export async function loadSavedCustomModelBlob(id:string):Promise<{config:CustomModel;blob:Blob|null}|null>{
- const saved=await runTransaction(MODELS_STORE,'readonly',tx=>{
-  const r=tx.objectStore(MODELS_STORE).get(id);
-  let row:unknown;
-  r.onsuccess=()=>{row=r.result;};
-  return ()=>row as StoredCustomModelRecord|undefined;
+ return runTransaction([METADATA_STORE,MODELS_STORE],'readonly',tx=>{
+  const metadata=tx.objectStore(METADATA_STORE).get(id);
+  const bytes=tx.objectStore(MODELS_STORE).get(id);
+  return ()=>{
+   if(!metadata.result)return null;
+   if(!validConfig(metadata.result.config))throw new Error('Saved custom model settings are damaged.');
+   const blob=bytes.result?.blob;
+   return {config:metadata.result.config,blob:blob instanceof Blob?blob:null};
+  };
  });
- if(!saved)return null;
- if(!validConfig(saved.config))throw new Error('Saved custom model settings are damaged.');
- return {config:saved.config,blob:saved.blob instanceof Blob?saved.blob:null};
 }
 
 export async function saveCustomModelToLibrary(blob:Blob,config:CustomModel):Promise<SavedCustomModel>{
@@ -173,20 +195,17 @@ export async function saveCustomModelToLibrary(blob:Blob,config:CustomModel):Pro
  const normalizedConfig:CustomModel={...config,name:trimmedName};
  const id=customModelKey(normalizedConfig);
  const savedAt=Date.now();
- const record:StoredCustomModelRecord={id,config:normalizedConfig,blob,size:blob.size,savedAt};
- const saved=await runTransaction(MODELS_STORE,'readwrite',(tx,fail)=>{
-  const store=tx.objectStore(MODELS_STORE);
-  const allReq=store.getAll();
-  allReq.onsuccess=()=>{
-   const rows=Array.isArray(allReq.result)?(allReq.result as StoredCustomModelRecord[]):[];
-   const exists=rows.some(row=>row&&row.id===id);
-   if(!exists&&rows.length>=MAX_SAVED_MODELS){
+ const record:SavedCustomModel={id,config:normalizedConfig,size:blob.size,savedAt};
+ const saved=await runTransaction([METADATA_STORE,MODELS_STORE],'readwrite',(tx,fail)=>{
+  const keys=tx.objectStore(METADATA_STORE).getAllKeys();
+  keys.onsuccess=()=>{
+   if(keys.result.length>=MAX_SAVED_MODELS&&!keys.result.includes(id)){
     fail(new Error('You can save up to 10 custom models. Remove one in Settings first.'));
     return;
    }
-   store.put(record);
+   writeModel(tx,record,blob);
   };
-  return ()=>toSavedCustomModel(record);
+  return ()=>record;
  });
  if(isAndroid())void saveRememberedAndroidModel(blob,normalizedConfig).catch(()=>{});
  return saved;
@@ -195,12 +214,12 @@ export async function saveCustomModelToLibrary(blob:Blob,config:CustomModel):Pro
 export async function renameSavedCustomModel(id:string,name:string):Promise<SavedCustomModel>{
  const trimmed=typeof name==='string'?name.trim():'';
  if(trimmed.length<1||trimmed.length>255)throw new Error('Custom model name must be between 1 and 255 characters.');
- return runTransaction(MODELS_STORE,'readwrite',(tx,fail)=>{
-  const store=tx.objectStore(MODELS_STORE);
+ return runTransaction(METADATA_STORE,'readwrite',(tx,fail)=>{
+  const store=tx.objectStore(METADATA_STORE);
   const getReq=store.get(id);
   let updated:SavedCustomModel|undefined;
   getReq.onsuccess=()=>{
-   const existing=getReq.result as StoredCustomModelRecord|undefined;
+   const existing=getReq.result as SavedCustomModel|undefined;
    if(!existing){
     fail(new Error('Saved custom model was not found.'));
     return;
@@ -209,9 +228,9 @@ export async function renameSavedCustomModel(id:string,name:string):Promise<Save
     fail(new Error('Saved custom model settings are damaged.'));
     return;
    }
-   const nextRecord:StoredCustomModelRecord={...existing,config:{...existing.config,name:trimmed}};
+   const nextRecord:SavedCustomModel={...existing,config:{...existing.config,name:trimmed}};
    store.put(nextRecord);
-   updated=toSavedCustomModel(nextRecord);
+   updated=nextRecord;
   };
   return ()=>{
    if(!updated)throw new Error('Saved custom model was not found.');
@@ -221,10 +240,12 @@ export async function renameSavedCustomModel(id:string,name:string):Promise<Save
 }
 
 export async function deleteSavedCustomModel(id:string):Promise<void>{
- const isEmpty=await runTransaction([MODELS_STORE,STORE],'readwrite',tx=>{
+ const isEmpty=await runTransaction([METADATA_STORE,MODELS_STORE,STORE],'readwrite',tx=>{
+  const metadata=tx.objectStore(METADATA_STORE);
   const modelsStore=tx.objectStore(MODELS_STORE);
   const legacyStore=tx.objectStore(STORE);
   modelsStore.delete(id);
+  metadata.delete(id);
   const legacyReq=legacyStore.get('current');
   legacyReq.onsuccess=()=>{
    const legacy=legacyReq.result as {config?:unknown}|undefined;
@@ -232,13 +253,8 @@ export async function deleteSavedCustomModel(id:string):Promise<void>{
     legacyStore.delete('current');
    }
   };
-  const remainingReq=modelsStore.getAll();
-  let empty=false;
-  remainingReq.onsuccess=()=>{
-   const rows=Array.isArray(remainingReq.result)?remainingReq.result:[];
-   empty=rows.filter(validStoredRecord).length===0;
-  };
-  return ()=>empty;
+  const remainingReq=metadata.count();
+  return ()=>remainingReq.result===0;
  });
  if(isAndroid()&&isEmpty)await forgetRememberedAndroidModel().catch(()=>{});
 }
