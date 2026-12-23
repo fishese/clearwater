@@ -109,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --upgrade pip
-          python3 -m pip install numpy torch onnx onnxruntime coremltools
+          python3 -m pip install "numpy<2.3" "torch==2.7.0" onnx onnxruntime "coremltools>=8.3,<10"
           python3 scripts/convert-onnx-to-coreml.py --compile --out ios/App/PhotoExtension/Models
       - name: Build root-relative web assets and sync iOS only
         working-directory: editor
@@ -178,7 +178,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --upgrade pip
-          python3 -m pip install numpy torch onnx onnxruntime coremltools
+          python3 -m pip install "numpy<2.3" "torch==2.7.0" onnx onnxruntime "coremltools>=8.3,<10"
           python3 scripts/convert-onnx-to-coreml.py --compile --out ios/App/PhotoExtension/Models
       - name: Build assets and sync iOS
         working-directory: editor
