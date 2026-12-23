@@ -441,9 +441,41 @@ class StaticONNXModule(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         env: dict[str, torch.Tensor] = {self.input_name: x}
+        skip_indices: set[int] = set()
         for idx, node in enumerate(self.runtime_nodes):
+            if idx in skip_indices:
+                continue
             op = node.op_type
             out_name = node.output[0]
+            # CoreML ML Programs only support tensor rank <= 5. Fuse the standard
+            # adaptive-pool lowering Reshape([N, C, oh, kh, ow, kw]) -> ReduceMean(axes=[3, 5], keepdims=0)
+            # into a native 4D F.avg_pool2d(kernel_size=(kh, kw), stride=(kh, kw)).
+            if op == "Reshape" and idx + 1 < len(self.runtime_nodes):
+                nxt = self.runtime_nodes[idx + 1]
+                if nxt.op_type == "ReduceMean" and nxt.input[0] == out_name:
+                    inp = self._get_tensor(env, node.input[0])
+                    target = [int(v) for v in self._meta_consts[node.input[1]].tolist()]
+                    for i, d in enumerate(target):
+                        if d == 0 and i < inp.ndim:
+                            target[i] = int(inp.shape[i])
+                    axes = get_attr(nxt, "axes")
+                    if axes is None and len(nxt.input) > 1:
+                        axes = [int(v) for v in self._meta_consts[nxt.input[1]].tolist()]
+                    keepdims = bool(get_attr(nxt, "keepdims", 1))
+                    if (
+                        inp.ndim == 4
+                        and len(target) == 6
+                        and not keepdims
+                        and axes == [3, 5]
+                        and target[0] == int(inp.shape[0])
+                        and target[1] == int(inp.shape[1])
+                        and target[2] * target[3] == int(inp.shape[2])
+                        and target[4] * target[5] == int(inp.shape[3])
+                    ):
+                        kh, kw = target[3], target[5]
+                        env[nxt.output[0]] = F.avg_pool2d(inp, kernel_size=(kh, kw), stride=(kh, kw))
+                        skip_indices.add(idx + 1)
+                        continue
             if op == "Conv":
                 inp = self._get_tensor(env, node.input[0])
                 extra_pad = getattr(self, f"_conv_pad_{idx}")
