@@ -29,6 +29,9 @@ interface NativeFiles {
  listPhotos(options:{folder:string}):Promise<{photos:AndroidFolderPhoto[]}>;
  create(options:{folder:string;name:string}):Promise<{uri:string;name:string}>;
  createBatchDownload():Promise<{uri:string;name:string}>;
+ createGalleryExport(options:{name:string;type:string}):Promise<{uri:string;name:string;destination:string}>;
+ createDocument(options:{name:string;type:string}):Promise<{uri:string;name:string}>;
+ discardDocument?(options:{uri:string}):Promise<void>;
  createCapture(options:{name:string;type:string}):Promise<{uri:string;name:string;destination:string}>;
  copyCameraCapture(options:{sourceUri:string;uri:string}):Promise<void>;
  beginCameraUpdate(options:{uri:string}):Promise<{id:string}>;
@@ -188,6 +191,39 @@ export async function saveAndroidBatchDownload(blob:Blob):Promise<string>{
  const target=await files.createBatchDownload(),{id}=await files.beginWrite({uri:target.uri});
  try{for(let offset=0;offset<blob.size;offset+=256*1024){const bytes=new Uint8Array(await blob.slice(offset,offset+256*1024).arrayBuffer());await files.writeChunk({id,data:base64Chunk(bytes)});}const result=await files.finishWrite({id,abort:false});return result?.name??target.name;}
  catch(error){await files.finishWrite({id,abort:true}).catch(()=>{});throw error;}
+}
+function inferAndroidExportMime(blob:Blob,name:string):string{
+ const declared=(blob.type||'').toLowerCase().split(';',1)[0].trim();
+ if(declared==='image/jpeg'||declared==='image/png'||declared==='video/mp4')return declared;
+ const ext=name.toLowerCase().split('.').pop();
+ if(ext==='png')return 'image/png';
+ if(ext==='mp4')return 'video/mp4';
+ if(ext==='jpg'||ext==='jpeg')return 'image/jpeg';
+ return '';
+}
+export async function saveAndroidGalleryExport(blob:Blob,name:string):Promise<{name:string;destination:string}>{
+ if(!isAndroid())throw new Error('Gallery export is available in the Android app.');
+ if(!blob.size)throw new Error('The exported file is empty.');
+ const type=inferAndroidExportMime(blob,name);
+ if(!type)throw new Error('This file type cannot be saved to gallery.');
+ const created=await files.createGalleryExport({name,type});
+ const {id}=await files.beginWrite({uri:created.uri});
+ try{
+  for(let offset=0;offset<blob.size;offset+=256*1024){const bytes=new Uint8Array(await blob.slice(offset,offset+256*1024).arrayBuffer());await files.writeChunk({id,data:base64Chunk(bytes)});}
+  const finished=await files.finishWrite({id,abort:false});
+  return {name:finished?.name??created.name,destination:created.destination};
+ }catch(error){await files.finishWrite({id,abort:true}).catch(()=>{});throw error;}
+}
+export async function discardAndroidDocument(uri:string):Promise<void>{
+ if(!isAndroid()||!uri)return;
+ await files.discardDocument?.({uri});
+}
+export async function chooseAndroidSaveDocument(name:string,type:string):Promise<{handle:LocalFileHandle;name:string;uri:string}>{
+ if(!isAndroid())throw new Error('Save location picker is available in the Android app.');
+ let created:{uri:string;name:string};
+ try{created=await files.createDocument({name,type});}
+ catch(error){if((error as {code?:string})?.code==='CANCELLED')throw new DOMException('Save location cancelled.','AbortError');throw error;}
+ return {handle:fileHandle(created.uri,created.name,true),name:created.name,uri:created.uri};
 }
 function directoryHandle(folder:{uri:string;name:string}):LocalDirectoryHandle {
  return {name:folder.name,async getFileHandle(name,options){

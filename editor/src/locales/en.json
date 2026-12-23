@@ -935,5 +935,15 @@
   "Keep photo metadata": "Keep photo metadata",
   "{0} succeeded · {1} failed · {2} skipped · {3} remaining": "{0} succeeded · {1} failed · {2} skipped · {3} remaining",
   "Retry failed photos": "Retry failed photos",
-  "Go back": "Go back"
+  "Go back": "Go back",
+  "Save photo": "Save photo",
+  "Save video": "Save video",
+  "Saves a copy to Pictures/ClearWater.": "Saves a copy to Pictures/ClearWater.",
+  "Saves a copy to Movies/ClearWater.": "Saves a copy to Movies/ClearWater.",
+  "Choose save location…": "Choose save location…",
+  "Choose output folder…": "Choose output folder…",
+  "Output: Ask on export": "Output: Ask on export",
+  "Could not open the save location.": "Could not open the save location.",
+  "Could not save to gallery. Try Choose save location instead.": "Could not save to gallery. Try Choose save location instead.",
+  "Could not save to the chosen location. Try another location.": "Could not save to the chosen location. Try another location."
 }

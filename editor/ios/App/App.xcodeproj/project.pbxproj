@@ -7,6 +7,25 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D10000010000000000000001 /* ClearWaterGuidedField.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000001 /* ClearWaterGuidedField.swift */; };
+		D10000010000000000000002 /* ClearWaterCoreMLRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000002 /* ClearWaterCoreMLRunner.swift */; };
+		D10000010000000000000003 /* ClearWaterPhotoEditRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000003 /* ClearWaterPhotoEditRecipe.swift */; };
+		D10000010000000000000004 /* ClearWaterPhotoEditProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000004 /* ClearWaterPhotoEditProcessor.swift */; };
+		D10000010000000000000005 /* PhotoEditingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000005 /* PhotoEditingViewController.swift */; };
+		D10000010000000000000006 /* PhotoExtensionEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000006 /* PhotoExtensionEditorView.swift */; };
+		D10000010000000000000007 /* ClearWaterGuidedField.swift in App Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000001 /* ClearWaterGuidedField.swift */; };
+		D10000010000000000000008 /* ClearWaterCoreMLRunner.swift in App Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000002 /* ClearWaterCoreMLRunner.swift */; };
+		D10000010000000000000009 /* ClearWaterPhotoEditRecipe.swift in App Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000003 /* ClearWaterPhotoEditRecipe.swift */; };
+		D10000010000000000000010 /* ClearWaterPhotoEditProcessor.swift in App Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000004 /* ClearWaterPhotoEditProcessor.swift */; };
+		D10000010000000000000011 /* NativeBalancedMath.swift in Ext Sources */ = {isa = PBXBuildFile; fileRef = C10000020000000000000004 /* NativeBalancedMath.swift */; };
+		D10000010000000000000012 /* ClearWaterBalanced.metal in Ext Sources */ = {isa = PBXBuildFile; fileRef = C10000020000000000000006 /* ClearWaterBalanced.metal */; };
+		D10000010000000000000013 /* Models in Ext Resources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000008 /* Models */; };
+		D10000010000000000000014 /* InfoPlist.strings in Ext Resources */ = {isa = PBXBuildFile; fileRef = D10000030000000000000001 /* InfoPlist.strings */; };
+		D10000010000000000000015 /* Localizable.strings in Ext Resources */ = {isa = PBXBuildFile; fileRef = D10000030000000000000002 /* Localizable.strings */; };
+		D10000010000000000000016 /* ClearWaterPhotoExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D10000020000000000000009 /* ClearWaterPhotoExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D10000010000000000000017 /* NativePhotoExtensionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000010 /* NativePhotoExtensionTests.swift */; };
+		D10000010000000000000018 /* guided-field-parity-fixtures.json in Resources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000011 /* guided-field-parity-fixtures.json */; };
+		D10000010000000000000019 /* Models in AppTests Resources */ = {isa = PBXBuildFile; fileRef = D10000020000000000000008 /* Models */; };
 		B10000010000000000000001 /* NativeSceneBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000020000000000000001 /* NativeSceneBridgeTests.swift */; };
 		B10000010000000000000002 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B10000020000000000000003 /* XCTest.framework */; };
 		A10000010000000000000001 /* ClearWaterBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000001 /* ClearWaterBridgeViewController.swift */; };
@@ -38,7 +57,38 @@
 		C10000010000000000000011 /* NativeCaptureStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000020000000000000011 /* NativeCaptureStoreTests.swift */; };
 		C10000010000000000000012 /* CaptureFilename.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000020000000000000012 /* CaptureFilename.swift */; };
 
+/* Begin PBXCopyFilesBuildPhase section */
+		D10000050000000000000004 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D10000010000000000000016 /* ClearWaterPhotoExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		D10000020000000000000001 /* ClearWaterGuidedField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClearWaterGuidedField.swift; sourceTree = "<group>"; };
+		D10000020000000000000002 /* ClearWaterCoreMLRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClearWaterCoreMLRunner.swift; sourceTree = "<group>"; };
+		D10000020000000000000003 /* ClearWaterPhotoEditRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClearWaterPhotoEditRecipe.swift; sourceTree = "<group>"; };
+		D10000020000000000000004 /* ClearWaterPhotoEditProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClearWaterPhotoEditProcessor.swift; sourceTree = "<group>"; };
+		D10000020000000000000005 /* PhotoEditingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoEditingViewController.swift; sourceTree = "<group>"; };
+		D10000020000000000000006 /* PhotoExtensionEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoExtensionEditorView.swift; sourceTree = "<group>"; };
+		D10000020000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D10000020000000000000008 /* Models */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Models; sourceTree = "<group>"; };
+		D10000020000000000000009 /* ClearWaterPhotoExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ClearWaterPhotoExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D10000020000000000000010 /* NativePhotoExtensionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePhotoExtensionTests.swift; sourceTree = "<group>"; };
+		D10000020000000000000011 /* guided-field-parity-fixtures.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "guided-field-parity-fixtures.json"; sourceTree = "<group>"; };
+		D10000040000000000000001 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		D10000040000000000000002 /* zh-HK */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-HK"; path = "zh-HK.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		D10000040000000000000003 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		D10000040000000000000004 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		D10000040000000000000005 /* zh-HK */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-HK"; path = "zh-HK.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		D10000040000000000000006 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
 		B10000020000000000000001 /* NativeSceneBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSceneBridgeTests.swift; sourceTree = "<group>"; };
 		B10000020000000000000002 /* AppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10000020000000000000003 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = System/Library/Frameworks/XCTest.framework; sourceTree = SDKROOT; };
@@ -80,6 +130,26 @@
 		C10000020000000000000012 /* CaptureFilename.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureFilename.swift; sourceTree = "<group>"; };
 
 /* Begin PBXVariantGroup section */
+		D10000030000000000000001 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				D10000040000000000000001 /* en */,
+				D10000040000000000000002 /* zh-HK */,
+				D10000040000000000000003 /* ja */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		D10000030000000000000002 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				D10000040000000000000004 /* en */,
+				D10000040000000000000005 /* zh-HK */,
+				D10000040000000000000006 /* ja */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
 		A20000030000000000000001 /* Localizable.strings */ = {
 			isa = PBXVariantGroup;
 			children = (
@@ -129,6 +199,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D10000050000000000000001 /* Ext Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -137,6 +214,7 @@
 			children = (
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
+				D10000030000000000000010 /* PhotoExtension */,
 				B10000030000000000000001 /* AppTests */,
 				504EC3051FED79650016851F /* Products */,
 			);
@@ -146,9 +224,27 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				D10000020000000000000009 /* ClearWaterPhotoExtension.appex */,
 				B10000020000000000000002 /* AppTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		D10000030000000000000010 /* PhotoExtension */ = {
+			isa = PBXGroup;
+			children = (
+				D10000020000000000000001 /* ClearWaterGuidedField.swift */,
+				D10000020000000000000002 /* ClearWaterCoreMLRunner.swift */,
+				D10000020000000000000003 /* ClearWaterPhotoEditRecipe.swift */,
+				D10000020000000000000004 /* ClearWaterPhotoEditProcessor.swift */,
+				D10000020000000000000005 /* PhotoEditingViewController.swift */,
+				D10000020000000000000006 /* PhotoExtensionEditorView.swift */,
+				D10000020000000000000007 /* Info.plist */,
+				D10000020000000000000008 /* Models */,
+				D10000030000000000000001 /* InfoPlist.strings */,
+				D10000030000000000000002 /* Localizable.strings */,
+			);
+			path = PhotoExtension;
 			sourceTree = "<group>";
 		};
 		B10000030000000000000001 /* AppTests */ = {
@@ -160,6 +256,8 @@
 				C10000020000000000000008 /* balanced-parity-fixtures.json */,
 				C10000020000000000000010 /* NativeMovieWriterTests.swift */,
 				C10000020000000000000011 /* NativeCaptureStoreTests.swift */,
+				D10000020000000000000010 /* NativePhotoExtensionTests.swift */,
+				D10000020000000000000011 /* guided-field-parity-fixtures.json */,
 			);
 			path = AppTests;
 			sourceTree = "<group>";
@@ -204,10 +302,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				D10000050000000000000004 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				D10000070000000000000001 /* ClearWaterPhotoExtension target dependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -216,6 +316,23 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		D10000060000000000000001 /* ClearWaterPhotoExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D10000090000000000000001 /* Build configuration list for PBXNativeTarget "ClearWaterPhotoExtension" */;
+			buildPhases = (
+				D10000050000000000000003 /* Ext Sources */,
+				D10000050000000000000001 /* Ext Frameworks */,
+				D10000050000000000000002 /* Ext Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ClearWaterPhotoExtension;
+			productName = ClearWaterPhotoExtension;
+			productReference = D10000020000000000000009 /* ClearWaterPhotoExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 		B10000060000000000000001 /* AppTests */ = {
 			isa = PBXNativeTarget;
@@ -237,6 +354,13 @@
 /* End PBXNativeTarget section */
 
 /* Begin PBXContainerItemProxy section */
+		D10000080000000000000001 /* Container proxy for ClearWaterPhotoExtension */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D10000060000000000000001;
+			remoteInfo = ClearWaterPhotoExtension;
+		};
 		B10000080000000000000001 /* Container proxy for App */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
@@ -247,6 +371,11 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXTargetDependency section */
+		D10000070000000000000001 /* ClearWaterPhotoExtension target dependency */ = {
+			isa = PBXTargetDependency;
+			target = D10000060000000000000001 /* ClearWaterPhotoExtension */;
+			targetProxy = D10000080000000000000001 /* Container proxy for ClearWaterPhotoExtension */;
+		};
 		B10000070000000000000001 /* App target dependency */ = {
 			isa = PBXTargetDependency;
 			target = 504EC3031FED79650016851F /* App */;
@@ -271,6 +400,10 @@
 						ProvisioningStyle = Automatic;
 						TestTargetID = 504EC3031FED79650016851F;
 					};
+					D10000060000000000000001 = {
+						CreatedOnToolsVersion = 26.0;
+						ProvisioningStyle = Automatic;
+					};
 				};
 			};
 			buildConfigurationList = 504EC2FF1FED79650016851F /* Build configuration list for PBXProject "App" */;
@@ -292,6 +425,7 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				D10000060000000000000001 /* ClearWaterPhotoExtension */,
 				B10000060000000000000001 /* AppTests */,
 			);
 		};
@@ -319,6 +453,18 @@
 			buildActionMask = 2147483647;
 			files = (
 				C10000010000000000000008 /* balanced-parity-fixtures.json in Resources */,
+				D10000010000000000000018 /* guided-field-parity-fixtures.json in Resources */,
+				D10000010000000000000019 /* Models in AppTests Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D10000050000000000000002 /* Ext Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D10000010000000000000013 /* Models in Ext Resources */,
+				D10000010000000000000014 /* InfoPlist.strings in Ext Resources */,
+				D10000010000000000000015 /* Localizable.strings in Ext Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -340,8 +486,27 @@
 				C10000010000000000000005 /* ClearWaterBalancedProcessor.swift in Sources */,
 				C10000010000000000000006 /* ClearWaterBalanced.metal in Sources */,
 				C10000010000000000000009 /* ClearWaterMovieWriter.swift in Sources */,
+				D10000010000000000000007 /* ClearWaterGuidedField.swift in App Sources */,
+				D10000010000000000000008 /* ClearWaterCoreMLRunner.swift in App Sources */,
+				D10000010000000000000009 /* ClearWaterPhotoEditRecipe.swift in App Sources */,
+				D10000010000000000000010 /* ClearWaterPhotoEditProcessor.swift in App Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D10000050000000000000003 /* Ext Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D10000010000000000000001 /* ClearWaterGuidedField.swift in Sources */,
+				D10000010000000000000002 /* ClearWaterCoreMLRunner.swift in Sources */,
+				D10000010000000000000003 /* ClearWaterPhotoEditRecipe.swift in Sources */,
+				D10000010000000000000004 /* ClearWaterPhotoEditProcessor.swift in Sources */,
+				D10000010000000000000005 /* PhotoEditingViewController.swift in Sources */,
+				D10000010000000000000006 /* PhotoExtensionEditorView.swift in Sources */,
+				D10000010000000000000011 /* NativeBalancedMath.swift in Ext Sources */,
+				D10000010000000000000012 /* ClearWaterBalanced.metal in Ext Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -354,6 +519,7 @@
 				C10000010000000000000007 /* NativeBalancedParityTests.swift in Sources */,
 				C10000010000000000000010 /* NativeMovieWriterTests.swift in Sources */,
 				C10000010000000000000011 /* NativeCaptureStoreTests.swift in Sources */,
+				D10000010000000000000017 /* NativePhotoExtensionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -571,6 +737,52 @@
 			buildSettings = { IPHONEOS_DEPLOYMENT_TARGET = 26.0; SDKROOT = iphoneos; };
 			name = Release;
 		};
+		D100000A0000000000000001 /* ClearWaterPhotoExtension Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 16;
+				INFOPLIST_FILE = PhotoExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.18;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fishese.clearwater.photo-extension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D100000A0000000000000002 /* ClearWaterPhotoExtension Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 16;
+				INFOPLIST_FILE = PhotoExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.18;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fishese.clearwater.photo-extension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -606,6 +818,15 @@
 			buildConfigurations = (
 				B100000B0000000000000001 /* Test project Debug */,
 				B100000B0000000000000002 /* Test project Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D10000090000000000000001 /* Build configuration list for PBXNativeTarget "ClearWaterPhotoExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D100000A0000000000000001 /* ClearWaterPhotoExtension Debug */,
+				D100000A0000000000000002 /* ClearWaterPhotoExtension Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

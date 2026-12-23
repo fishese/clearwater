@@ -27,16 +27,16 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "ClearWaterFiles", permissions = {@Permission(alias="mediaLocation", strings={Manifest.permission.ACCESS_MEDIA_LOCATION})})
 public class ClearWaterFilesPlugin extends Plugin {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final Set<String> folders = new HashSet<>(), created = new HashSet<>(), captureCreated = new HashSet<>(), downloadCreated = new HashSet<>();
+    private final Set<String> folders = new HashSet<>(), created = new HashSet<>(), captureCreated = new HashSet<>(), downloadCreated = new HashSet<>(), galleryExportCreated = new HashSet<>(), documentCreated = new HashSet<>();
     private final Map<String, WriteSession> writes = new HashMap<>();
     private final Map<String, ModelWriteSession> modelWrites = new HashMap<>();
     private final Map<String, File> sharedFiles = new HashMap<>();
     private final List<JSObject> shares = new ArrayList<>();
     private String shareError;
     private static class WriteSession {
-        final Uri uri; final OutputStream stream; final boolean mediaStore, cameraCapture, cameraUpdate; final File stageFile, backupFile;
-        WriteSession(Uri uri, OutputStream stream, boolean mediaStore, boolean cameraCapture) { this(uri,stream,mediaStore,cameraCapture,false,null,null); }
-        WriteSession(Uri uri, OutputStream stream, boolean mediaStore, boolean cameraCapture, boolean cameraUpdate, File stageFile, File backupFile) { this.uri=uri;this.stream=stream;this.mediaStore=mediaStore;this.cameraCapture=cameraCapture;this.cameraUpdate=cameraUpdate;this.stageFile=stageFile;this.backupFile=backupFile; }
+        final Uri uri; final OutputStream stream; final boolean mediaStore, cameraCapture, cameraUpdate; final File stageFile, backupFile; final String fallbackName;
+        WriteSession(Uri uri, OutputStream stream, boolean mediaStore, boolean cameraCapture, String fallbackName) { this(uri,stream,mediaStore,cameraCapture,false,null,null,fallbackName); }
+        WriteSession(Uri uri, OutputStream stream, boolean mediaStore, boolean cameraCapture, boolean cameraUpdate, File stageFile, File backupFile, String fallbackName) { this.uri=uri;this.stream=stream;this.mediaStore=mediaStore;this.cameraCapture=cameraCapture;this.cameraUpdate=cameraUpdate;this.stageFile=stageFile;this.backupFile=backupFile;this.fallbackName=fallbackName; }
     }
     private static class ModelWriteSession {
         final AtomicFile atomic; final File target; final FileOutputStream stream; final long expected; final String slot; long written;
@@ -119,6 +119,14 @@ public class ClearWaterFilesPlugin extends Plugin {
         launchBatchPhotos(call);
     }
     @PermissionCallback private void batchLocationPermissionResult(PluginCall call) {if(call!=null)launchBatchPhotos(call);}
+    private void launchForResult(PluginCall call, Intent intent, String callbackName, String errorMessage) {
+        Activity activity = getActivity();
+        if (activity == null) { call.reject(errorMessage); return; }
+        activity.runOnUiThread(() -> {
+            try { startActivityForResult(call, intent, callbackName); }
+            catch (Exception error) { call.reject(errorMessage, error); }
+        });
+    }
     private void launchBatchPhotos(PluginCall call) {
         boolean browse=call.getBoolean("browse",false)||call.getBoolean("keepLocation",false);Intent intent=null;
         if(!browse&&Build.VERSION.SDK_INT>=Build.VERSION_CODES.TIRAMISU){
@@ -127,7 +135,7 @@ public class ClearWaterFilesPlugin extends Plugin {
         }else browse=true;
         if(browse){intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("image/*");intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);}
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivityForResult(call,intent,"batchPhotosSelected");
+        launchForResult(call,intent,"batchPhotosSelected","Could not open the photo picker.");
     }
     @ActivityCallback private void batchPhotosSelected(PluginCall call,ActivityResult result) {
         if(call==null)return;
@@ -148,7 +156,7 @@ public class ClearWaterFilesPlugin extends Plugin {
     @PluginMethod public void chooseFolder(PluginCall call) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(call, intent, "folderSelected");
+        launchForResult(call, intent, "folderSelected", "Could not open the folder picker.");
     }
     @ActivityCallback private void folderSelected(PluginCall call, ActivityResult result) {
         if(call==null)return;
@@ -157,11 +165,39 @@ public class ClearWaterFilesPlugin extends Plugin {
         io.execute(()->{try {
             int flags=data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             if((flags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==0)throw new IOException("This folder is read only.");
-            getContext().getContentResolver().takePersistableUriPermission(tree,flags);
+            try { getContext().getContentResolver().takePersistableUriPermission(tree,flags); }
+            catch(SecurityException ignored){ /* Session write grant still works when persistable grants are unsupported. */ }
             folders.add(tree.toString());
             Uri document=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
             JSObject value=new JSObject(); value.put("uri",tree.toString());value.put("name",displayName(document,"Selected folder")); call.resolve(value);
         }catch(Exception error){call.reject("Could not access this folder.",error);}});
+    }
+    @PluginMethod public void createDocument(PluginCall call) {
+        String name = call.getString("name"), type = call.getString("type");
+        if (!ExportFilename.validateExportFilename(name, type, true)) { call.reject("Invalid save file name or type."); return; }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        intent.setType(type.toLowerCase(Locale.ROOT).trim());
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        launchForResult(call, intent, "documentCreated", "Could not open the save location picker.");
+    }
+    @ActivityCallback private void documentCreated(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            call.reject("Save location cancelled.", "CANCELLED"); return;
+        }
+        Uri uri = result.getData().getData();
+        String fallback = call.getString("name", "photo.jpg");
+        io.execute(() -> {
+            try {
+                documentCreated.add(uri.toString());
+                JSObject value = new JSObject();
+                value.put("uri", uri.toString());
+                value.put("name", displayName(uri, fallback));
+                call.resolve(value);
+            } catch (Exception error) { call.reject("Could not create the save file.", error); }
+        });
     }
     private Uri folder(PluginCall call) throws IOException {
         String value=call.getString("folder");
@@ -263,12 +299,62 @@ public class ClearWaterFilesPlugin extends Plugin {
         if(!rememberCameraCapture(targetValue))throw new IOException("Could not save camera capture ownership.");
         call.resolve();
     }catch(Exception error){if(target!=null)deleteCapture(target);call.reject("Could not copy the camera video to the gallery.",error);}}); }
+    @PluginMethod public void createGalleryExport(PluginCall call) { io.execute(()->{Uri uri=null;try { synchronized(captureCreateLock) {
+        String name=call.getString("name"),type=call.getString("type");
+        if(!ExportFilename.validateExportFilename(name,type,false))throw new IOException("Invalid export filename or type.");
+        String mime=type.toLowerCase(Locale.ROOT).trim();
+        boolean video="video/mp4".equals(mime);
+        String relative=video?Environment.DIRECTORY_MOVIES+"/ClearWater":Environment.DIRECTORY_PICTURES+"/ClearWater";
+        if(Build.VERSION.SDK_INT>=29) {
+            Uri collection=video?MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY):MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+            String requested=name; int suffix=0;
+            while(true) {
+                String candidate=ExportFilename.withNumberedSuffix(requested,suffix);
+                boolean exists=false;
+                try(Cursor cursor=getContext().getContentResolver().query(collection,new String[]{MediaStore.MediaColumns._ID},MediaStore.MediaColumns.DISPLAY_NAME+"=? AND "+MediaStore.MediaColumns.RELATIVE_PATH+"=?",new String[]{candidate,relative+"/"},null)) { exists=cursor!=null&&cursor.moveToFirst(); }
+                if(!exists){name=candidate;break;}
+                suffix++;
+                if(suffix>10000)throw new IOException("Could not choose an unused export filename.");
+            }
+            ContentValues values=new ContentValues();values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);values.put(MediaStore.MediaColumns.MIME_TYPE,mime);values.put(MediaStore.MediaColumns.RELATIVE_PATH,relative);values.put(MediaStore.MediaColumns.IS_PENDING,1);
+            uri=getContext().getContentResolver().insert(collection,values);
+            if(uri==null)throw new IOException("Could not create a gallery export.");
+            galleryExportCreated.add(uri.toString());
+            JSObject result=new JSObject();result.put("uri",uri.toString());result.put("name",name);result.put("destination",relative+"/"+name);call.resolve(result);return;
+        }
+        File directory=legacyCaptureDirectory(video);if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("Could not prepare gallery storage.");
+        String requested=name; int suffix=0; File target;
+        while(true){String candidate=ExportFilename.withNumberedSuffix(requested,suffix);target=new File(directory,candidate);if(target.createNewFile()){name=candidate;break;}suffix++;if(suffix>10000)throw new IOException("Could not choose an unused export filename.");}
+        uri=Uri.fromFile(target);galleryExportCreated.add(uri.toString());
+        JSObject result=new JSObject();result.put("uri",uri.toString());result.put("name",name);result.put("destination",target.getAbsolutePath());call.resolve(result);
+    }}catch(Exception error){if(uri!=null)deleteCapture(uri);call.reject("Could not save to gallery.",error);}}); }
+    @PluginMethod public void discardDocument(PluginCall call) { io.execute(() -> {
+        String value = call.getString("uri");
+        if (value != null && documentCreated.remove(value)) {
+            deleteDocument(Uri.parse(value));
+        }
+        call.resolve();
+    }); }
+    private OutputStream openContentOutput(Uri uri) throws IOException {
+        try {
+            return getContext().getContentResolver().openOutputStream(uri, "wt");
+        } catch (IllegalArgumentException | UnsupportedOperationException unsupportedMode) {
+            return getContext().getContentResolver().openOutputStream(uri, "w");
+        }
+    }
     @PluginMethod public void beginWrite(PluginCall call) { io.execute(()->{try {
-        String value=call.getString("uri");boolean isCapture=captureCreated.remove(value),isDownload=downloadCreated.remove(value);if(!isCapture&&!isDownload&&!created.remove(value))throw new IOException("Only newly created photos can be written.");
-        Uri uri=Uri.parse(value);boolean mediaStore=(isCapture||isDownload)&&"content".equals(uri.getScheme());OutputStream stream;
-        try {stream="file".equals(uri.getScheme())?new FileOutputStream(new File(uri.getPath()),false):getContext().getContentResolver().openOutputStream(uri,"wt");if(stream==null)throw new IOException("Could not open new photo.");}
-        catch(Exception error){if(isCapture||isDownload)deleteCapture(uri);else deleteDocument(uri);throw error;}
-        String id=UUID.randomUUID().toString();writes.put(id,new WriteSession(uri,stream,mediaStore,isCapture));JSObject result=new JSObject();result.put("id",id);call.resolve(result);
+        String value=call.getString("uri");
+        boolean isCapture=captureCreated.remove(value);
+        boolean isDownload=downloadCreated.remove(value);
+        boolean isGalleryExport=galleryExportCreated.remove(value);
+        boolean isDocument=documentCreated.remove(value);
+        boolean isFolderFile=created.remove(value);
+        if(!isCapture&&!isDownload&&!isGalleryExport&&!isDocument&&!isFolderFile)throw new IOException("Only newly created photos can be written.");
+        Uri uri=Uri.parse(value);boolean mediaStore=(isCapture||isDownload||isGalleryExport)&&"content".equals(uri.getScheme());OutputStream stream;
+        try {stream="file".equals(uri.getScheme())?new FileOutputStream(new File(uri.getPath()),false):openContentOutput(uri);if(stream==null)throw new IOException("Could not open new photo.");}
+        catch(Exception error){if(isCapture||isDownload||isGalleryExport)deleteCapture(uri);else deleteDocument(uri);throw error;}
+        String fallbackName=isDownload?"clearwater-batch.zip":displayName(uri,"photo.jpg");
+        String id=UUID.randomUUID().toString();writes.put(id,new WriteSession(uri,stream,mediaStore,isCapture,fallbackName));JSObject result=new JSObject();result.put("id",id);call.resolve(result);
     }catch(Exception error){call.reject("Could not open new photo for writing.",error);}}); }
     @PluginMethod public void beginCameraUpdate(PluginCall call) { io.execute(()->{File stage=null,backup=null;try {
         String value=call.getString("uri");if(value==null||!ownsCameraCapture(value))throw new IOException("This camera photo is not owned by ClearWater.");
@@ -278,7 +364,7 @@ public class ClearWaterFilesPlugin extends Plugin {
         try(InputStream input="file".equals(uri.getScheme())?new FileInputStream(new File(uri.getPath())):getContext().getContentResolver().openInputStream(uri);OutputStream output=new FileOutputStream(backup)) {
             if(input==null)throw new IOException("Could not read the current camera photo.");byte[] buffer=new byte[65536];int count;while((count=input.read(buffer))!=-1)output.write(buffer,0,count);
         }
-        OutputStream stream=new FileOutputStream(stage);writes.put(id,new WriteSession(uri,stream,false,false,true,stage,backup));JSObject result=new JSObject();result.put("id",id);call.resolve(result);
+        OutputStream stream=new FileOutputStream(stage);writes.put(id,new WriteSession(uri,stream,false,false,true,stage,backup,"camera-update"));JSObject result=new JSObject();result.put("id",id);call.resolve(result);
     }catch(Exception error){if(stage!=null)stage.delete();if(backup!=null)backup.delete();call.reject("Could not prepare camera photo update.",error);}}); }
     @PluginMethod public void writeChunk(PluginCall call) { io.execute(()->{try {
         WriteSession session=writes.get(call.getString("id"));String data=call.getString("data");
@@ -288,7 +374,7 @@ public class ClearWaterFilesPlugin extends Plugin {
     @PluginMethod public void finishWrite(PluginCall call) { io.execute(()->{
         WriteSession session=writes.remove(call.getString("id"));if(session==null){call.reject("Write session is closed.");return;}
         boolean abort=call.getBoolean("abort",false);
-        try {session.stream.close();if(session.cameraUpdate){if(!abort)commitCameraUpdate(session);cleanupCameraUpdate(session);}else if(abort)deleteWriteTarget(session);else if(session.mediaStore){ContentValues values=new ContentValues();values.put(MediaStore.MediaColumns.IS_PENDING,0);if(getContext().getContentResolver().update(session.uri,values,null,null)!=1)throw new IOException("Could not publish the gallery capture.");}if(!abort&&session.cameraCapture&&!rememberCameraCapture(session.uri.toString()))throw new IOException("Could not save camera capture ownership.");JSObject result=new JSObject();if(!abort&&session.mediaStore&&!session.cameraCapture)result.put("name",displayName(session.uri,"clearwater-batch.zip"));call.resolve(result);}
+        try {session.stream.close();if(session.cameraUpdate){if(!abort)commitCameraUpdate(session);cleanupCameraUpdate(session);}else if(abort)deleteWriteTarget(session);else if(session.mediaStore){ContentValues values=new ContentValues();values.put(MediaStore.MediaColumns.IS_PENDING,0);if(getContext().getContentResolver().update(session.uri,values,null,null)!=1)throw new IOException("Could not publish the gallery capture.");}if(!abort&&session.cameraCapture&&!rememberCameraCapture(session.uri.toString()))throw new IOException("Could not save camera capture ownership.");JSObject result=new JSObject();if(!abort&&!session.cameraUpdate&&!session.cameraCapture)result.put("name",displayName(session.uri,session.fallbackName));call.resolve(result);}
         catch(Exception error){if(session.cameraUpdate)cleanupCameraUpdate(session);else deleteWriteTarget(session);call.reject("Could not finish saving photo.",error);}
     }); }
     private void copyToUri(File source,Uri target) throws IOException {
@@ -372,7 +458,7 @@ public class ClearWaterFilesPlugin extends Plugin {
     private void deleteWriteTarget(WriteSession session){if(session.mediaStore||"file".equals(session.uri.getScheme()))deleteCapture(session.uri);else deleteDocument(session.uri);}
     private void cleanupWrite(WriteSession session){try{session.stream.close();}catch(Exception ignored){}if(session.cameraUpdate)cleanupCameraUpdate(session);else deleteWriteTarget(session);}
     private String displayName(Uri uri,String fallback) {
-        try(Cursor cursor=getContext().getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(cursor!=null && cursor.moveToFirst())return cursor.getString(0);}catch(Exception ignored){}return fallback;
+        try(Cursor cursor=getContext().getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(cursor!=null && cursor.moveToFirst()){String value=cursor.getString(0);if(value!=null&&!value.isEmpty())return value;}}catch(Exception ignored){}return fallback;
     }
     @SuppressWarnings("deprecation") private void enqueueShare(Intent intent) {
         if(intent==null || !(Intent.ACTION_SEND.equals(intent.getAction()) || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())))return;
@@ -402,5 +488,5 @@ public class ClearWaterFilesPlugin extends Plugin {
     }
     @PluginMethod public void drainShares(PluginCall call) {io.execute(()->{JSObject result=new JSObject();result.put("photos",new JSArray(shares));shares.clear();if(shareError!=null){result.put("error",shareError);shareError=null;}call.resolve(result);});}
     @PluginMethod public void releaseShare(PluginCall call) {io.execute(()->{File file=sharedFiles.remove(call.getString("id"));if(file!=null)file.delete();call.resolve();});}
-    @Override protected void handleOnDestroy() {io.execute(()->{for(WriteSession session:writes.values())cleanupWrite(session);writes.clear();for(String uri:captureCreated)deleteCapture(Uri.parse(uri));captureCreated.clear();for(String uri:downloadCreated)deleteCapture(Uri.parse(uri));downloadCreated.clear();for(ModelWriteSession session:modelWrites.values())try{session.atomic.failWrite(session.stream);}catch(Exception ignored){}modelWrites.clear();});io.shutdown();}
+    @Override protected void handleOnDestroy() {io.execute(()->{for(WriteSession session:writes.values())cleanupWrite(session);writes.clear();for(String uri:captureCreated)deleteCapture(Uri.parse(uri));captureCreated.clear();for(String uri:downloadCreated)deleteCapture(Uri.parse(uri));downloadCreated.clear();for(String uri:galleryExportCreated)deleteCapture(Uri.parse(uri));galleryExportCreated.clear();for(String uri:documentCreated)deleteDocument(Uri.parse(uri));documentCreated.clear();for(ModelWriteSession session:modelWrites.values())try{session.atomic.failWrite(session.stream);}catch(Exception ignored){}modelWrites.clear();});io.shutdown();}
 }

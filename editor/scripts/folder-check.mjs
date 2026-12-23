@@ -47,7 +47,11 @@ try {
  assert.equal(await page.locator('.filename').innerText(),'IMG10.png');
  await page.getByRole('button',{name:'Previous photo',exact:true}).click();await ready();
  assert.equal(await page.locator('.filename').innerText(),'IMG2.png');assert.equal(reads.length,3);
- for(let i=0;i<2;i++){await page.getByRole('button',{name:'Export photo',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('.modal-shade'));}
+ await page.getByRole('button',{name:'Export photo',exact:true}).click();
+ await page.getByRole('button',{name:'Choose output folder…',exact:true}).click();
+ await page.waitForFunction(()=>!document.querySelector('.modal-shade'));
+ await page.getByRole('button',{name:'Export photo',exact:true}).click();
+ await page.waitForFunction(()=>!document.querySelector('.modal-shade'));
  assert.deepEqual(await page.evaluate(()=>window.createdPhotos),['IMG2.jpg','IMG2 (1).jpg']);
  assert.equal(await page.evaluate(()=>window.folderPicks),2);
  await page.evaluate(()=>window.cancelFolder=true);await page.getByRole('button',{name:'Open folder',exact:true}).click();await ready();

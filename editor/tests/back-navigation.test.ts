@@ -14,6 +14,7 @@ describe('system Back action selection',()=>{
   expect(nextBackAction(state({clearDialog:true,customDialog:true}))).toBe('clear-dialog');
   expect(nextBackAction(state({customDialog:true}))).toBe('custom-dialog');
   expect(nextBackAction(state({saveDialog:true}))).toBe('save-dialog');
+  expect(nextBackAction(state({exportChoiceDialog:true}))).toBe('export-choice-dialog');
   expect(nextBackAction(state({neutralPicker:true,expanded:true}))).toBe('neutral-picker');
  });
  it('collapses adjustments before expanded view and restores narrow tabs',()=>{

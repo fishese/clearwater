@@ -1,5 +1,5 @@
 export type BackAction =
- | 'busy' | 'clear-dialog' | 'custom-dialog' | 'save-dialog' | 'folder-browser'
+ | 'busy' | 'clear-dialog' | 'custom-dialog' | 'save-dialog' | 'export-choice-dialog' | 'folder-browser'
  | 'neutral-picker' | 'camera' | 'settings' | 'about' | 'adjustments' | 'expanded' | 'correction-tab'
  | 'engine-tab' | 'confirm-exit' | 'exit';
 
@@ -8,6 +8,7 @@ export interface BackState {
  clearDialog:boolean;
  customDialog:boolean;
  saveDialog:boolean;
+ exportChoiceDialog?:boolean;
  folderBrowser:boolean;
  neutralPicker:boolean;
  about:boolean;
@@ -30,6 +31,7 @@ export function nextBackAction(state:BackState):BackAction {
  if(state.clearDialog)return 'clear-dialog';
  if(state.customDialog)return 'custom-dialog';
  if(state.saveDialog)return 'save-dialog';
+ if(state.exportChoiceDialog)return 'export-choice-dialog';
  if(state.neutralPicker)return 'neutral-picker';
  if(state.adjustmentsOpen)return 'adjustments';
  if(state.expanded)return 'expanded';

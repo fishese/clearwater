@@ -100,6 +100,17 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
           xcodebuild -version | tee "$RUNNER_TEMP/xcode-version.txt"
           grep -q '^Xcode 26\.6' "$RUNNER_TEMP/xcode-version.txt"
+      - name: Set up Python for CoreML conversion
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Convert and compile CoreML AI models
+        working-directory: editor
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade pip
+          python3 -m pip install numpy torch onnx onnxruntime coremltools
+          python3 scripts/convert-onnx-to-coreml.py --compile --out ios/App/PhotoExtension/Models
       - name: Build root-relative web assets and sync iOS only
         working-directory: editor
         run: npm run ios:sync
@@ -158,6 +169,17 @@ jobs:
         run: npm ci
       - name: Select Xcode 26.6
         run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Set up Python for CoreML conversion
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Convert and compile CoreML AI models
+        working-directory: editor
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade pip
+          python3 -m pip install numpy torch onnx onnxruntime coremltools
+          python3 scripts/convert-onnx-to-coreml.py --compile --out ios/App/PhotoExtension/Models
       - name: Build assets and sync iOS
         working-directory: editor
         run: npm run ios:sync
@@ -166,6 +188,8 @@ jobs:
         run: |
           node scripts/generate-ios-native-fixtures.mjs
           git diff --exit-code -- ios/App/AppTests/balanced-parity-fixtures.json
+          node scripts/generate-ios-extension-fixtures.mjs
+          git diff --exit-code -- ios/App/AppTests/guided-field-parity-fixtures.json
       - name: Test native scene, camera math, capture storage and writer
         timeout-minutes: 20
         working-directory: editor

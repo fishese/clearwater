@@ -1,6 +1,15 @@
 import {describe,it,expect,vi} from 'vitest';
-import {restoredName,createUniqueFile,writeFile,type LocalDirectoryHandle} from '../src/file-save';
+import {restoredName,createUniqueFile,writeFile,supportsFolder,type LocalDirectoryHandle} from '../src/file-save';
 describe('local exports',()=>{
+  it('disables showDirectoryPicker on Android mobile browsers while keeping desktop web enabled',()=>{
+    vi.stubGlobal('window',{showDirectoryPicker:vi.fn()});
+    try{
+      vi.stubGlobal('navigator',{userAgent:'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36'});
+      expect(supportsFolder()).toBe(false);
+      vi.stubGlobal('navigator',{userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36'});
+      expect(supportsFolder()).toBe(true);
+    }finally{vi.unstubAllGlobals();}
+  });
   it('names restored copies using the original stem and selected output format',()=>{
     expect(restoredName('dive.photo.HEIC','jpg')).toBe('dive.photo-restore.jpg');
     expect(restoredName('dive.JPG','png')).toBe('dive-restore.png');

@@ -47,7 +47,29 @@ function checkApp(app){
   const localized=JSON.parse(run('plutil',['-convert','json','-o','-',strings]));
   for(const key of ['NSCameraUsageDescription','NSMicrophoneUsageDescription','NSPhotoLibraryAddUsageDescription'])if(!localized[key])fail(`${locale} localization is missing ${key}`);
  }
- console.log(`Validated unsigned arm64 native camera app: ${app}`);
+ const ext=join(app,'PlugIns','ClearWaterPhotoExtension.appex');
+ const extPlist=join(ext,'Info.plist');
+ if(!existsSync(extPlist))fail(`missing embedded Photo Editing Extension at ${extPlist}`);
+ const extInfo=JSON.parse(run('plutil',['-convert','json','-o','-',extPlist]));
+ if(extInfo.CFBundleIdentifier!=='com.fishese.clearwater.photo-extension')fail(`unexpected extension bundle ID ${extInfo.CFBundleIdentifier}`);
+ if(extInfo.CFBundleShortVersionString!==info.CFBundleShortVersionString||extInfo.CFBundleVersion!==info.CFBundleVersion)fail('extension version must match host app');
+ if(extInfo.MinimumOSVersion!=='26.0')fail(`extension deployment target must be 26.0, got ${extInfo.MinimumOSVersion}`);
+ if(extInfo.NSExtension?.NSExtensionPointIdentifier!=='com.apple.photo-editing')fail('extension must use com.apple.photo-editing');
+ const mediaTypes=extInfo.NSExtension?.NSExtensionAttributes?.PHSupportedMediaTypes??[];
+ if(!Array.isArray(mediaTypes)||!mediaTypes.includes('Image'))fail('extension PHSupportedMediaTypes must include Image');
+ const extExecutable=join(ext,extInfo.CFBundleExecutable);
+ if(!existsSync(extExecutable))fail(`missing extension executable ${extExecutable}`);
+ const extArchs=run('lipo',['-archs',extExecutable]).split(/\s+/);
+ if(!extArchs.includes('arm64'))fail(`extension executable lacks arm64 (${extArchs.join(', ')})`);
+ const extBuild=run('xcrun',['vtool','-show-build',extExecutable]);
+ if(!/^\s*platform IOS\s*$/m.test(extBuild))fail(`extension executable is not built for physical iOS: ${extBuild}`);
+ const extMetal=join(ext,'default.metallib');
+ if(!existsSync(extMetal)||statSync(extMetal).size===0)fail('missing compiled Metal library in PhotoExtension');
+ for(const modelName of ['WWEUIE.mlmodelc','FiveAPlus.mlmodelc']){
+  const modelPath=join(ext,'Models',modelName);
+  if(!existsSync(modelPath)||!statSync(modelPath).isDirectory()||readdirSync(modelPath).length===0)fail(`missing compiled CoreML model ${modelName} in PhotoExtension/Models`);
+ }
+ console.log(`Validated unsigned arm64 native camera app and Photo Editing Extension: ${app}`);
 }
 
 const app=arg('--app'),ipa=arg('--ipa');

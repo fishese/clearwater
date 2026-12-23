@@ -1,9 +1,9 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
-const bridge=vi.hoisted(()=>({chooseFolder:vi.fn(),chooseBatchPhotos:vi.fn(),listPhotos:vi.fn(),stat:vi.fn(),create:vi.fn(),createBatchDownload:vi.fn(),createCapture:vi.fn(),copyCameraCapture:vi.fn(),deleteCameraCapture:vi.fn(),beginWrite:vi.fn(),writeChunk:vi.fn(),finishWrite:vi.fn(),drainShares:vi.fn(),releaseShare:vi.fn(),addListener:vi.fn(),getRememberedModel:vi.fn(),beginModelWrite:vi.fn(),writeModelChunk:vi.fn(),finishModelWrite:vi.fn(),readModelChunk:vi.fn(),clearRememberedModelFile:vi.fn(),forgetRememberedModel:vi.fn()}));
+const bridge=vi.hoisted(()=>({chooseFolder:vi.fn(),chooseBatchPhotos:vi.fn(),listPhotos:vi.fn(),stat:vi.fn(),create:vi.fn(),createBatchDownload:vi.fn(),createGalleryExport:vi.fn(),createDocument:vi.fn(),discardDocument:vi.fn(),createCapture:vi.fn(),copyCameraCapture:vi.fn(),deleteCameraCapture:vi.fn(),beginWrite:vi.fn(),writeChunk:vi.fn(),finishWrite:vi.fn(),drainShares:vi.fn(),releaseShare:vi.fn(),addListener:vi.fn(),getRememberedModel:vi.fn(),beginModelWrite:vi.fn(),writeModelChunk:vi.fn(),finishModelWrite:vi.fn(),readModelChunk:vi.fn(),clearRememberedModelFile:vi.fn(),forgetRememberedModel:vi.fn()}));
 const hdrBridge=vi.hoisted(()=>({beginHdrInput:vi.fn(),writeHdrInputChunk:vi.fn(),finishHdrInput:vi.fn(),convertHdrToSdr:vi.fn(),cancelHdrConversion:vi.fn(),deleteHdrWorkingCopy:vi.fn(),addListener:vi.fn()}));
 const backBridge=vi.hoisted(()=>({setEnabled:vi.fn(),exitApp:vi.fn(),addListener:vi.fn(),remove:vi.fn()}));
 vi.mock('@capacitor/core',()=>({Capacitor:{getPlatform:()=> 'android',convertFileSrc:(value:string)=>value},registerPlugin:(name:string)=>name==='ClearWaterHdr'?hdrBridge:name==='ClearWaterBack'?backBridge:bridge}));
-import {chooseAndroidFolder,chooseAndroidBatchPhotos,openAndroidPhotoFolder,readAndroidFolderPhoto,receiveAndroidPhotos,readRememberedAndroidModel,saveRememberedAndroidModel,createAndroidHdrWorkingCopy,cancelAndroidHdrWorkingCopy,listenForAndroidBack,exitAndroidApp,saveAndroidCameraCapture,saveAndroidBatchDownload} from '../src/native';
+import {chooseAndroidFolder,chooseAndroidBatchPhotos,openAndroidPhotoFolder,readAndroidFolderPhoto,receiveAndroidPhotos,readRememberedAndroidModel,saveRememberedAndroidModel,createAndroidHdrWorkingCopy,cancelAndroidHdrWorkingCopy,listenForAndroidBack,exitAndroidApp,saveAndroidCameraCapture,saveAndroidBatchDownload,saveAndroidGalleryExport,chooseAndroidSaveDocument,discardAndroidDocument} from '../src/native';
 import {convertHdrImportRequest} from '../src/hdr-import';
 import {writeFile} from '../src/file-save';
 
@@ -60,6 +60,45 @@ describe('Android file bridge',()=>{
   expect(bridge.writeChunk).toHaveBeenCalledTimes(2);expect(bridge.finishWrite).toHaveBeenCalledWith({id:'write-1',abort:false});
   bridge.writeChunk.mockRejectedValueOnce(new Error('Storage full'));
   await expect(saveAndroidBatchDownload(blob)).rejects.toThrow('Storage full');expect(bridge.finishWrite).toHaveBeenCalledWith({id:'write-1',abort:true});
+ });
+ it('saves an independent gallery export in bounded chunks and aborts on failure',async()=>{
+  bridge.createGalleryExport.mockResolvedValueOnce({uri:'content://media/images/9',name:'dive-restore.jpg',destination:'Pictures/ClearWater/dive-restore.jpg'});
+  bridge.finishWrite.mockResolvedValue(undefined).mockResolvedValueOnce({name:'dive-restore (1).jpg'});
+  const bytes=Uint8Array.from({length:300000},(_,i)=>i%241);
+  await expect(saveAndroidGalleryExport(new Blob([bytes],{type:'image/jpeg'}),'dive-restore.jpg')).resolves.toEqual({name:'dive-restore (1).jpg',destination:'Pictures/ClearWater/dive-restore.jpg'});
+  expect(bridge.createGalleryExport).toHaveBeenCalledWith({name:'dive-restore.jpg',type:'image/jpeg'});
+  expect(bridge.createCapture).not.toHaveBeenCalled();
+  expect(bridge.writeChunk).toHaveBeenCalledTimes(2);
+  const restored=Buffer.concat(bridge.writeChunk.mock.calls.map(([chunk])=>Buffer.from(chunk.data,'base64')));
+  expect(restored.equals(Buffer.from(bytes))).toBe(true);
+  bridge.createGalleryExport.mockResolvedValueOnce({uri:'content://media/images/10',name:'fail.png',destination:'Pictures/ClearWater/fail.png'});
+  bridge.writeChunk.mockRejectedValueOnce(new Error('Storage full'));
+  await expect(saveAndroidGalleryExport(new Blob([new Uint8Array(10)],{type:'image/png'}),'dive-restore.png')).rejects.toThrow('Storage full');
+  expect(bridge.finishWrite).toHaveBeenLastCalledWith({id:'write-1',abort:true});
+  bridge.createGalleryExport.mockResolvedValueOnce({uri:'content://media/video/3',name:'clip-restore.mp4',destination:'Movies/ClearWater/clip-restore.mp4'});
+  bridge.writeChunk.mockResolvedValueOnce(undefined);
+  bridge.finishWrite.mockResolvedValueOnce({name:'clip-restore.mp4'});
+  await expect(saveAndroidGalleryExport(new Blob([new Uint8Array(12)],{type:'video/mp4'}),'clip-restore.mp4')).resolves.toEqual({name:'clip-restore.mp4',destination:'Movies/ClearWater/clip-restore.mp4'});
+ });
+ it('creates a document with ACTION_CREATE_DOCUMENT, streams bytes, and maps cancellation to AbortError',async()=>{
+  bridge.createDocument.mockResolvedValueOnce({uri:'content://doc/7',name:'custom-name.jpg'});
+  const target=await chooseAndroidSaveDocument('dive-restore.jpg','image/jpeg');
+  expect(bridge.createDocument).toHaveBeenCalledWith({name:'dive-restore.jpg',type:'image/jpeg'});
+  expect(target.name).toBe('custom-name.jpg');
+  expect(target.uri).toBe('content://doc/7');
+  await discardAndroidDocument(target.uri);
+  expect(bridge.discardDocument).toHaveBeenCalledWith({uri:'content://doc/7'});
+  const bytes=Uint8Array.from({length:300000},(_,i)=>i%233);
+  await writeFile(target.handle,new Blob([bytes]));
+  expect(bridge.writeChunk).toHaveBeenCalledTimes(2);
+  expect(bridge.finishWrite).toHaveBeenCalledWith({id:'write-1',abort:false});
+  bridge.createDocument.mockRejectedValueOnce({code:'CANCELLED'});
+  await expect(chooseAndroidSaveDocument('dive-restore.jpg','image/jpeg')).rejects.toMatchObject({name:'AbortError'});
+  bridge.createDocument.mockResolvedValueOnce({uri:'content://doc/8',name:'fail.png'});
+  bridge.writeChunk.mockRejectedValueOnce(new Error('Disk full'));
+  const failing=await chooseAndroidSaveDocument('fail.png','image/png');
+  await expect(writeFile(failing.handle,new Blob(['png']))).rejects.toThrow('Disk full');
+  expect(bridge.finishWrite).toHaveBeenLastCalledWith({id:'write-1',abort:true});
  });
  it('lists supported folder photos in natural filename order without reading their contents',async()=>{
   bridge.listPhotos.mockResolvedValue({photos:[{uri:'content://10',name:'IMG10.JPG',size:42,type:'image/jpeg'},{uri:'content://2',name:'IMG2.JPG',size:42,type:'image/jpeg'},{uri:'content://text',name:'notes.txt',size:20,type:'text/plain'},{uri:'content://large',name:'large.png',size:61*1024*1024,type:'image/png'}]});

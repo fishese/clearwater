@@ -935,5 +935,15 @@
   "Keep photo metadata": "写真のメタデータを保持",
   "{0} succeeded · {1} failed · {2} skipped · {3} remaining": "成功 {0} 枚 · 失敗 {1} 枚 · スキップ {2} 枚 · 残り {3} 枚",
   "Retry failed photos": "失敗した写真を再処理",
-  "Go back": "戻る"
+  "Go back": "戻る",
+  "Save photo": "写真を保存",
+  "Save video": "動画を保存",
+  "Saves a copy to Pictures/ClearWater.": "Pictures/ClearWater にコピーを保存します。",
+  "Saves a copy to Movies/ClearWater.": "Movies/ClearWater にコピーを保存します。",
+  "Choose save location…": "保存先を選択…",
+  "Choose output folder…": "出力フォルダーを選択…",
+  "Output: Ask on export": "出力先：書き出し時に確認",
+  "Could not open the save location.": "保存先を開けませんでした。",
+  "Could not save to gallery. Try Choose save location instead.": "ギャラリーに保存できませんでした。「保存先を選択…」をお試しください。",
+  "Could not save to the chosen location. Try another location.": "選択した場所に保存できませんでした。別の場所をお試しください。"
 }
