@@ -53,6 +53,7 @@
         "confidence": "medium"
       },
       "recipe": {
+        "version": 1,
         "engine": "wwe",
         "strength": 0.8,
         "balancedAfterAIEnabled": true,
@@ -133,6 +134,7 @@
         "confidence": "medium"
       },
       "recipe": {
+        "version": 1,
         "engine": "fivea",
         "strength": 0.65,
         "balancedAfterAIEnabled": true,
@@ -213,6 +215,7 @@
         "confidence": "medium"
       },
       "recipe": {
+        "version": 1,
         "engine": "wwe",
         "strength": 1,
         "balancedAfterAIEnabled": false,

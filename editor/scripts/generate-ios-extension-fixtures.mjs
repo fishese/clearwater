@@ -138,6 +138,7 @@ const encodedCases = cases.map((c) => {
     analysis,
     aiAnalysis,
     recipe: {
+      version: 1,
       engine: c.engine,
       strength: c.strength,
       balancedAfterAIEnabled: c.balancedAfterAIStrength > 0,
