@@ -145,7 +145,10 @@ final class NativePhotoExtensionTests: XCTestCase {
         let inputURL = tempDir.appendingPathComponent("input.jpg")
         let outputURL = tempDir.appendingPathComponent("output.jpg")
         let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
-        let pixels = Data((0..<(64 * 48 * 4)).map { i in i % 4 == 3 ? 255 : UInt8((i * 13) % 256) })
+        var pixels = Data(count: 64 * 48 * 4)
+        for i in 0..<pixels.count {
+            pixels[i] = i % 4 == 3 ? 255 : UInt8((i * 13) % 256)
+        }
         let cg = CGImage(
             width: 64, height: 48, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 64 * 4, space: srgb,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
@@ -237,7 +240,10 @@ final class NativePhotoExtensionTests: XCTestCase {
             throw XCTSkip("CoreML models are generated during CI / macOS builds")
         }
         let size = ClearWaterCoreMLRunner.inputSize
-        let guide = Data((0..<(size * size * 4)).map { i in i % 4 == 3 ? 255 : UInt8((i / 4) % 256) })
+        var guide = Data(count: size * size * 4)
+        for i in 0..<guide.count {
+            guide[i] = i % 4 == 3 ? 255 : UInt8((i / 4) % 256)
+        }
         for engine in [ClearWaterAIEngine.wwe, ClearWaterAIEngine.fivea] {
             let result = try runner.run(engine: engine, guideRGBA256: guide)
             XCTAssertEqual(result.outputRGBA256.count, size * size * 4)
