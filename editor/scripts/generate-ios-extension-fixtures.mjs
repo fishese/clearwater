@@ -100,7 +100,16 @@ const encodedCases = cases.map((c) => {
   const guided = shared.prepareGuidedField(guide, field, guideSize);
   const neuralBase = shared.transferField(full, fullWidth, fullHeight, guided);
   const analysis = shared.analyse(full, fullWidth, fullHeight);
-  const aiAnalysis = shared.analyse(aiOut, guideSize, guideSize);
+  const guideTransferred = shared.transferField(guide, guideSize, guideSize, guided);
+  const beforeManual = shared.renderPixels(guide, {
+    version: 1,
+    engine: c.engine,
+    strength: c.strength,
+    hints: { ...shared.DEFAULT_HINTS },
+    auto: shared.suggest(analysis, { ...shared.DEFAULT_HINTS }, c.engine),
+    manual: { ...shared.DEFAULT_MANUAL },
+  }, guideTransferred);
+  const aiAnalysis = shared.analyse(beforeManual, guideSize, guideSize);
   const followupAuto = c.balancedAfterAIStrength > 0 ? shared.suggest(aiAnalysis, { ...shared.DEFAULT_HINTS }, 'balanced') : undefined;
   const recipe = {
     version: 1,
@@ -119,6 +128,7 @@ const encodedCases = cases.map((c) => {
     fullWidth,
     fullHeight,
     guideRGBA: Buffer.from(guide).toString('base64'),
+    guideTransferredRGBA: Buffer.from(guideTransferred).toString('base64'),
     aiOutputRGBA: Buffer.from(aiOut).toString('base64'),
     fieldF32: f32ToBase64(field),
     expectedCoefF32: f32ToBase64(guided.coef),

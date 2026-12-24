@@ -26,7 +26,7 @@ final class PhotoExtensionEditorModel: ObservableObject {
     private var previewSource: CIImage?
     private var guideRGBA256: Data?
     private var baseAnalysis: NativeBalancedAnalysis?
-    private var guidedCache: [ClearWaterAIEngine: (guided: ClearWaterGuidedField, aiAnalysis: NativeBalancedAnalysis)] = [:]
+    private var guidedCache: [ClearWaterAIEngine: (guided: ClearWaterGuidedField, transferredRGBA256: Data)] = [:]
     private var renderTask: Task<Void, Never>?
     private var activeRenderID = UUID()
 
@@ -174,15 +174,24 @@ final class PhotoExtensionEditorModel: ObservableObject {
                 var guidedEntry = cachedAI
                 if snapshot.engine.isAI && guidedEntry == nil {
                     let result = try runnerRef.run(engine: snapshot.engine, guideRGBA256: guideRGBA)
-                    let aiAnalysis = try NativeBalancedMath.analyse(rgba: result.outputRGBA256, width: 256, height: 256)
-                    guidedEntry = (result.guided, aiAnalysis)
+                    guidedEntry = (result.guided, result.transferredRGBA256)
+                }
+                if Task.isCancelled { return }
+                let aiAnalysis = try guidedEntry.map {
+                    try ClearWaterPhotoEditProcessor.followUpAnalysis(
+                        guideRGBA: guideRGBA,
+                        transferredRGBA: $0.transferredRGBA256,
+                        width: ClearWaterCoreMLRunner.inputSize,
+                        height: ClearWaterCoreMLRunner.inputSize,
+                        strength: snapshot.strength
+                    )
                 }
                 if Task.isCancelled { return }
                 let cg = try proc.renderCGImage(
                     source: source,
                     recipe: snapshot,
                     analysis: analysis,
-                    aiAnalysis: guidedEntry?.aiAnalysis,
+                    aiAnalysis: aiAnalysis,
                     guided: guidedEntry?.guided
                 )
                 let ui = UIImage(cgImage: cg)
@@ -239,17 +248,25 @@ final class PhotoExtensionEditorModel: ObservableObject {
                     var guidedEntry = cachedEntry
                     if snapshot.engine.isAI && guidedEntry == nil {
                         let result = try runnerRef.run(engine: snapshot.engine, guideRGBA256: guideData)
-                        let aiAnalysis = try NativeBalancedMath.analyse(rgba: result.outputRGBA256, width: 256, height: 256)
-                        guidedEntry = (result.guided, aiAnalysis)
+                        guidedEntry = (result.guided, result.transferredRGBA256)
                     }
                     runnerRef.purgeCache()
+                    let aiAnalysis = try guidedEntry.map {
+                        try ClearWaterPhotoEditProcessor.followUpAnalysis(
+                            guideRGBA: guideData,
+                            transferredRGBA: $0.transferredRGBA256,
+                            width: ClearWaterCoreMLRunner.inputSize,
+                            height: ClearWaterCoreMLRunner.inputSize,
+                            strength: snapshot.strength
+                        )
+                    }
 
                     try proc.renderFullResolutionJPEG(
                         inputURL: fullURL,
                         orientation: orientation,
                         recipe: snapshot,
                         analysis: analysis,
-                        aiAnalysis: guidedEntry?.aiAnalysis,
+                        aiAnalysis: aiAnalysis,
                         guided: guidedEntry?.guided,
                         outputURL: output.renderedContentURL,
                         quality: 0.95,

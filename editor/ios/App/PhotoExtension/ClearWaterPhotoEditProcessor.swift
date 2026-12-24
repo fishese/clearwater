@@ -279,7 +279,10 @@ final class ClearWaterPhotoEditProcessor {
                 // Core Image uses bottom-left origin; Metal/TS tile origin uses top-left origin.
                 let ciOriginY = height - y - h
                 let rect = CGRect(x: 0, y: ciOriginY, width: width, height: h)
-                context.render(normalized, to: input, bounds: rect, colorSpace: srgbSpace)
+                let stripImage = normalized
+                    .cropped(to: rect)
+                    .transformed(by: CGAffineTransform(translationX: 0, y: -CGFloat(ciOriginY)))
+                context.render(stripImage, to: input, bounds: CGRect(x: 0, y: 0, width: width, height: h), colorSpace: srgbSpace)
                 setSRGBAttachments(input); setSRGBAttachments(output)
                 let uniforms = buildUniforms(recipe: recipe, analysis: analysis, aiAnalysis: aiAnalysis,
                                              fullSize: CGSize(width: width, height: height),
@@ -359,21 +362,95 @@ final class ClearWaterPhotoEditProcessor {
         guard CGImageDestinationFinalize(destination) else { throw ProcessorError.imageWriteFailed }
     }
 
+    private static let srgbTable: [Float] = (0...4096).map { i in
+        let v = Double(i) / 4096.0
+        return Float(v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1.0 / 2.4) - 0.055)
+    }
+    private static let linearTable: [Float] = (0...4096).map { i in
+        let v = Double(i) / 4096.0
+        return Float(v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4))
+    }
+    private static let linearByByte: [Float] = (0..<256).map { i in
+        let idx = Int((Double(i) / 255.0 * 4096.0).rounded())
+        return linearTable[idx]
+    }
+
+    /// Matches processor.worker.ts balancedFollowUp: blend the 256×256 guided base
+    /// at `strength` in linear sRGB, encode back to sRGB bytes, then run analyse().
+    static func followUpAnalysis(
+        guideRGBA: Data,
+        transferredRGBA: Data,
+        width: Int,
+        height: Int,
+        strength: Double
+    ) throws -> NativeBalancedAnalysis {
+        guard width > 0, height > 0, guideRGBA.count == width * height * 4, transferredRGBA.count == guideRGBA.count else {
+            throw ProcessorError.unsupportedBuffer
+        }
+        let s = Float(min(1.0, max(0.0, strength)))
+        let invS = Float(1.0) - s
+        var blended = Data(count: guideRGBA.count)
+        guideRGBA.withUnsafeBytes { gRaw in
+            transferredRGBA.withUnsafeBytes { tRaw in
+                blended.withUnsafeMutableBytes { outRaw in
+                    let g = gRaw.bindMemory(to: UInt8.self)
+                    let t = tRaw.bindMemory(to: UInt8.self)
+                    let out = outRaw.bindMemory(to: UInt8.self)
+                    let count = width * height
+                    for i in 0..<count {
+                        let p = i * 4
+                        let rLin = linearByByte[Int(g[p])] * invS + linearByByte[Int(t[p])] * s
+                        let gLin = linearByByte[Int(g[p + 1])] * invS + linearByByte[Int(t[p + 1])] * s
+                        let bLin = linearByByte[Int(g[p + 2])] * invS + linearByByte[Int(t[p + 2])] * s
+                        let rSrgb = srgbTable[Int((min(Float(1), max(Float(0), rLin)) * 4096.0).rounded())]
+                        let gSrgb = srgbTable[Int((min(Float(1), max(Float(0), gLin)) * 4096.0).rounded())]
+                        let bSrgb = srgbTable[Int((min(Float(1), max(Float(0), bLin)) * 4096.0).rounded())]
+                        out[p] = UInt8(min(255, max(0, Int((rSrgb * 255.0).rounded(.toNearestOrEven)))))
+                        out[p + 1] = UInt8(min(255, max(0, Int((gSrgb * 255.0).rounded(.toNearestOrEven)))))
+                        out[p + 2] = UInt8(min(255, max(0, Int((bSrgb * 255.0).rounded(.toNearestOrEven)))))
+                        out[p + 3] = g[p + 3]
+                    }
+                }
+            }
+        }
+        return try NativeBalancedMath.analyse(rgba: blended, width: width, height: height)
+    }
+
     static func rgba8Data(from image: CIImage, width: Int, height: Int, context: CIContext? = nil) throws -> Data {
+        guard width > 0, height > 0 else { throw ProcessorError.imageReadFailed }
+        let extent = image.extent
+        guard extent.width > 0, extent.height > 0 else { throw ProcessorError.imageReadFailed }
         let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
         let ctx = context ?? CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb, .cacheIntermediates: false])
-        let norm = image.transformed(by: CGAffineTransform(translationX: -image.extent.origin.x, y: -image.extent.origin.y))
-        let scaleX = CGFloat(width) / max(1, norm.extent.width)
-        let scaleY = CGFloat(height) / max(1, norm.extent.height)
-        // Core Image renders bottom-left origin into raw bitmaps; flip vertically so row 0 is visual top.
-        let flipped = norm
-            .transformed(by: CGAffineTransform(scaleX: scaleX, y: -scaleY))
-            .transformed(by: CGAffineTransform(translationX: 0, y: CGFloat(height)))
-        var data = Data(count: width * height * 4)
-        data.withUnsafeMutableBytes { raw in
-            ctx.render(flipped, toBitmap: raw.baseAddress!, rowBytes: width * 4,
-                       bounds: CGRect(x: 0, y: 0, width: width, height: height), format: .RGBA8, colorSpace: srgb)
+        let norm = image.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+        let preScale = min(1.0, min(CGFloat(width * 4) / extent.width, CGFloat(height * 4) / extent.height))
+        let interW = max(1, (extent.width * preScale).rounded())
+        let interH = max(1, (extent.height * preScale).rounded())
+        let interRect = CGRect(x: 0, y: 0, width: interW, height: interH)
+        let prepared = preScale < 1.0
+            ? norm.transformed(by: CGAffineTransform(scaleX: interW / extent.width, y: interH / extent.height)).cropped(to: interRect)
+            : norm.cropped(to: CGRect(origin: .zero, size: extent.size))
+        guard let cg = ctx.createCGImage(prepared, from: prepared.extent, format: .RGBA8, colorSpace: srgb) else {
+            throw ProcessorError.imageReadFailed
         }
+        var data = Data(count: width * height * 4)
+        let targetRect = CGRect(x: 0, y: 0, width: width, height: height)
+        let ok = data.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let cgCtx = CGContext(
+                      data: base,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: width * 4,
+                      space: srgb,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return false }
+            cgCtx.interpolationQuality = .high
+            cgCtx.draw(cg, in: targetRect)
+            return true
+        }
+        guard ok else { throw ProcessorError.imageReadFailed }
         return data
     }
 }

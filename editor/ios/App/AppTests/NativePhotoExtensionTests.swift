@@ -16,6 +16,7 @@ final class NativePhotoExtensionTests: XCTestCase {
         let fullWidth: Int
         let fullHeight: Int
         let guideRGBA: String
+        let guideTransferredRGBA: String
         let aiOutputRGBA: String
         let fieldF32: String
         let expectedCoefF32: String
@@ -58,6 +59,21 @@ final class NativePhotoExtensionTests: XCTestCase {
             XCTAssertEqual(transferred.count, expectedBase.count)
             for i in 0..<transferred.count {
                 XCTAssertLessThanOrEqual(abs(Int(transferred[i]) - Int(expectedBase[i])), 1, "\(fx.name) transfer byte \(i)")
+            }
+
+            let guideTransferred = try XCTUnwrap(Data(base64Encoded: fx.guideTransferredRGBA))
+            let followUp = try ClearWaterPhotoEditProcessor.followUpAnalysis(
+                guideRGBA: guide,
+                transferredRGBA: guideTransferred,
+                width: fx.guideSize,
+                height: fx.guideSize,
+                strength: fx.recipe.strength
+            )
+            for (actual, expected) in zip(
+                followUp.mean + followUp.neutral + [followUp.redRatio, followUp.p05, followUp.p50, followUp.p95],
+                fx.aiAnalysis.mean + fx.aiAnalysis.neutral + [fx.aiAnalysis.redRatio, fx.aiAnalysis.p05, fx.aiAnalysis.p50, fx.aiAnalysis.p95]
+            ) {
+                XCTAssertLessThanOrEqual(abs(actual - expected), 1e-4, "\(fx.name) follow-up analysis")
             }
         }
     }
@@ -165,6 +181,7 @@ final class NativePhotoExtensionTests: XCTestCase {
 
     func testRgba8DataIsTopDown() throws {
         let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        // 1:1 path (2x2 -> 2x2)
         let pixels = Data([
             255, 0, 0, 255,   255, 0, 0, 255, // top row: red
             0, 0, 255, 255,   0, 0, 255, 255, // bottom row: blue
@@ -182,6 +199,35 @@ final class NativePhotoExtensionTests: XCTestCase {
         // Row 1 must be blue (visual bottom).
         XCTAssertLessThan(Int(rgba[8]), 15)
         XCTAssertGreaterThan(Int(rgba[10]), 240)
+
+        // Downsampled path (16x16 -> 4x4)
+        var large = Data(count: 16 * 16 * 4)
+        large.withUnsafeMutableBytes { raw in
+            let p = raw.bindMemory(to: UInt8.self)
+            for y in 0..<16 {
+                let isTop = y < 8
+                for x in 0..<16 {
+                    let i = (y * 16 + x) * 4
+                    p[i] = isTop ? 255 : 0
+                    p[i + 1] = 0
+                    p[i + 2] = isTop ? 0 : 255
+                    p[i + 3] = 255
+                }
+            }
+        }
+        let cgLarge = CGImage(
+            width: 16, height: 16, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 16 * 4, space: srgb,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+            provider: CGDataProvider(data: large as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )!
+        let scaled = try ClearWaterPhotoEditProcessor.rgba8Data(from: CIImage(cgImage: cgLarge), width: 4, height: 4)
+        XCTAssertEqual(scaled.count, 64)
+        // Top row (y=0) must be red; bottom row (y=3) must be blue.
+        XCTAssertGreaterThan(Int(scaled[0]), 240)
+        XCTAssertLessThan(Int(scaled[2]), 15)
+        let bottom = 3 * 4 * 4
+        XCTAssertLessThan(Int(scaled[bottom]), 15)
+        XCTAssertGreaterThan(Int(scaled[bottom + 2]), 240)
     }
 
     func testCoreMLModelsLoadAndRunWhenBundled() throws {
@@ -195,6 +241,7 @@ final class NativePhotoExtensionTests: XCTestCase {
         for engine in [ClearWaterAIEngine.wwe, ClearWaterAIEngine.fivea] {
             let result = try runner.run(engine: engine, guideRGBA256: guide)
             XCTAssertEqual(result.outputRGBA256.count, size * size * 4)
+            XCTAssertEqual(result.transferredRGBA256.count, size * size * 4)
             XCTAssertEqual(result.guided.field.count, size * size * 3)
             XCTAssertTrue(result.guided.field.allSatisfy { $0.isFinite })
         }

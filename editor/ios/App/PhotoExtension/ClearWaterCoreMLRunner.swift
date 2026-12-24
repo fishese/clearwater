@@ -73,7 +73,7 @@ final class ClearWaterCoreMLRunner {
         return compiled
     }
 
-    func run(engine: ClearWaterAIEngine, guideRGBA256: Data) throws -> (outputRGBA256: Data, guided: ClearWaterGuidedField) {
+    func run(engine: ClearWaterAIEngine, guideRGBA256: Data) throws -> (outputRGBA256: Data, transferredRGBA256: Data, guided: ClearWaterGuidedField) {
         let size = Self.inputSize
         let plane = size * size
         guard guideRGBA256.count == plane * 4 else { throw RunnerError.invalidInputSize }
@@ -162,6 +162,7 @@ final class ClearWaterCoreMLRunner {
         }
 
         let guided = try ClearWaterGuidedField.prepare(guideRGBA: guideRGBA256, field: field, size: size)
-        return (outputRGBA, guided)
+        let transferredRGBA = try ClearWaterGuidedField.transferCPU(inputRGBA: guideRGBA256, width: size, height: size, guided: guided)
+        return (outputRGBA, transferredRGBA, guided)
     }
 }
