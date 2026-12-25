@@ -387,8 +387,8 @@ final class ClearWaterPhotoEditProcessor {
         guard width > 0, height > 0, guideRGBA.count == width * height * 4, transferredRGBA.count == guideRGBA.count else {
             throw ProcessorError.unsupportedBuffer
         }
-        let s = Float(min(1.0, max(0.0, strength)))
-        let invS = Float(1.0) - s
+        let s = min(1.0, max(0.0, strength))
+        let invS = 1.0 - s
         var blended = Data(count: guideRGBA.count)
         guideRGBA.withUnsafeBytes { gRaw in
             transferredRGBA.withUnsafeBytes { tRaw in
@@ -397,17 +397,27 @@ final class ClearWaterPhotoEditProcessor {
                     let t = tRaw.bindMemory(to: UInt8.self)
                     let out = outRaw.bindMemory(to: UInt8.self)
                     let count = width * height
+                    func encodeLikeRenderer(_ linearValue: Double) -> UInt8 {
+                        let firstIndex = Int((linearValue * 4096.0).rounded(.toNearestOrAwayFromZero))
+                        let firstSrgb = Double(srgbTable[firstIndex])
+                        // renderPixels converts the first encoded value back to
+                        // linear light for exposure/highlight processing, then
+                        // encodes it again even when those controls are neutral.
+                        let linearIndex = Int((firstSrgb * 4096.0).rounded(.toNearestOrAwayFromZero))
+                        let roundTrippedLinear = Double(linearTable[linearIndex])
+                        let finalIndex = Int((roundTrippedLinear * 4096.0).rounded(.toNearestOrAwayFromZero))
+                        let finalSrgb = Double(srgbTable[finalIndex])
+                        let channel = Int((finalSrgb * 255.0).rounded(.toNearestOrEven))
+                        return UInt8(min(255, max(0, channel)))
+                    }
                     for i in 0..<count {
                         let p = i * 4
-                        let rLin = linearByByte[Int(g[p])] * invS + linearByByte[Int(t[p])] * s
-                        let gLin = linearByByte[Int(g[p + 1])] * invS + linearByByte[Int(t[p + 1])] * s
-                        let bLin = linearByByte[Int(g[p + 2])] * invS + linearByByte[Int(t[p + 2])] * s
-                        let rSrgb = srgbTable[Int((min(Float(1), max(Float(0), rLin)) * 4096.0).rounded())]
-                        let gSrgb = srgbTable[Int((min(Float(1), max(Float(0), gLin)) * 4096.0).rounded())]
-                        let bSrgb = srgbTable[Int((min(Float(1), max(Float(0), bLin)) * 4096.0).rounded())]
-                        out[p] = UInt8(min(255, max(0, Int((rSrgb * 255.0).rounded(.toNearestOrEven)))))
-                        out[p + 1] = UInt8(min(255, max(0, Int((gSrgb * 255.0).rounded(.toNearestOrEven)))))
-                        out[p + 2] = UInt8(min(255, max(0, Int((bSrgb * 255.0).rounded(.toNearestOrEven)))))
+                        let rLin = Double(linearByByte[Int(g[p])]) * invS + Double(linearByByte[Int(t[p])]) * s
+                        let gLin = Double(linearByByte[Int(g[p + 1])]) * invS + Double(linearByByte[Int(t[p + 1])]) * s
+                        let bLin = Double(linearByByte[Int(g[p + 2])]) * invS + Double(linearByByte[Int(t[p + 2])]) * s
+                        out[p] = encodeLikeRenderer(rLin)
+                        out[p + 1] = encodeLikeRenderer(gLin)
+                        out[p + 2] = encodeLikeRenderer(bLin)
                         out[p + 3] = g[p + 3]
                     }
                 }

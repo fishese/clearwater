@@ -4,7 +4,7 @@ import Foundation
 /// Transfers a low-resolution RGB residual without discarding full-resolution detail.
 struct ClearWaterGuidedField {
     static let defaultRadius = 2
-    static let defaultEps: Float = 1e-4
+    static let defaultEps: Double = 1e-4
     static let lumaScale: Float = 0.5
     static let deviationLimit: Float = 0.12
 
@@ -30,24 +30,24 @@ struct ClearWaterGuidedField {
     private static func boxMean(_ source: [Float], size: Int, radius: Int) -> [Float] {
         var temp = [Float](repeating: 0, count: size * size)
         var out = [Float](repeating: 0, count: size * size)
-        let scale = Float(1.0) / Float(2 * radius + 1)
+        let scale = 1.0 / Double(2 * radius + 1)
         for y in 0..<size {
             let row = y * size
             for x in 0..<size {
-                var sum: Float = 0
+                var sum = 0.0
                 for d in -radius...radius {
-                    sum += source[row + reflectIndex(x + d, length: size)]
+                    sum += Double(source[row + reflectIndex(x + d, length: size)])
                 }
-                temp[row + x] = sum * scale
+                temp[row + x] = Float(sum * scale)
             }
         }
         for y in 0..<size {
             for x in 0..<size {
-                var sum: Float = 0
+                var sum = 0.0
                 for d in -radius...radius {
-                    sum += temp[reflectIndex(y + d, length: size) * size + x]
+                    sum += Double(temp[reflectIndex(y + d, length: size) * size + x])
                 }
-                out[y * size + x] = sum * scale
+                out[y * size + x] = Float(sum * scale)
             }
         }
         return out
@@ -55,7 +55,7 @@ struct ClearWaterGuidedField {
 
     private static func product(_ lhs: [Float], _ rhs: [Float]) -> [Float] {
         var out = [Float](repeating: 0, count: lhs.count)
-        for i in 0..<lhs.count { out[i] = lhs[i] * rhs[i] }
+        for i in 0..<lhs.count { out[i] = Float(Double(lhs[i]) * Double(rhs[i])) }
         return out
     }
 
@@ -64,7 +64,7 @@ struct ClearWaterGuidedField {
         field: [Float],
         size: Int = 256,
         radius: Int = defaultRadius,
-        eps: Float = defaultEps
+        eps: Double = defaultEps
     ) throws -> ClearWaterGuidedField {
         guard size > 0 else { throw GuidedError.invalidDimensions }
         let count = size * size
@@ -76,9 +76,9 @@ struct ClearWaterGuidedField {
         guideRGBA.withUnsafeBytes { raw in
             let p = raw.bindMemory(to: UInt8.self)
             for i in 0..<count {
-                guideChannels[0][i] = Float(p[i * 4]) / 255.0
-                guideChannels[1][i] = Float(p[i * 4 + 1]) / 255.0
-                guideChannels[2][i] = Float(p[i * 4 + 2]) / 255.0
+                guideChannels[0][i] = Float(Double(p[i * 4]) / 255.0)
+                guideChannels[1][i] = Float(Double(p[i * 4 + 1]) / 255.0)
+                guideChannels[2][i] = Float(Double(p[i * 4 + 2]) / 255.0)
             }
         }
         var fieldChannels = [[Float]](repeating: [Float](repeating: 0, count: count), count: 3)
@@ -105,16 +105,19 @@ struct ClearWaterGuidedField {
             let cross1 = boxMean(product(guideChannels[1], fieldChannels[ch]), size: size, radius: radius)
             let cross2 = boxMean(product(guideChannels[2], fieldChannels[ch]), size: size, radius: radius)
             for px in 0..<count {
-                let m0 = meanGuide[0][px], m1 = meanGuide[1][px], m2 = meanGuide[2][px]
-                let s00 = cov00[px] - m0 * m0 + eps
-                let s01 = cov01[px] - m0 * m1
-                let s02 = cov02[px] - m0 * m2
-                let s11 = cov11[px] - m1 * m1 + eps
-                let s12 = cov12[px] - m1 * m2
-                let s22 = cov22[px] - m2 * m2 + eps
-                let v0 = cross0[px] - m0 * meanField[px]
-                let v1 = cross1[px] - m1 * meanField[px]
-                let v2 = cross2[px] - m2 * meanField[px]
+                let m0 = Double(meanGuide[0][px]), m1 = Double(meanGuide[1][px]), m2 = Double(meanGuide[2][px])
+                let c00 = Double(cov00[px]), c01 = Double(cov01[px]), c02 = Double(cov02[px])
+                let c11 = Double(cov11[px]), c12 = Double(cov12[px]), c22 = Double(cov22[px])
+                let mf = Double(meanField[px])
+                let s00 = c00 - m0 * m0 + eps
+                let s01 = c01 - m0 * m1
+                let s02 = c02 - m0 * m2
+                let s11 = c11 - m1 * m1 + eps
+                let s12 = c12 - m1 * m2
+                let s22 = c22 - m2 * m2 + eps
+                let v0 = Double(cross0[px]) - m0 * mf
+                let v1 = Double(cross1[px]) - m1 * mf
+                let v2 = Double(cross2[px]) - m2 * mf
                 let i00 = s11 * s22 - s12 * s12
                 let i01 = s02 * s12 - s01 * s22
                 let i02 = s01 * s12 - s02 * s11
@@ -125,10 +128,10 @@ struct ClearWaterGuidedField {
                 let a0 = (i00 * v0 + i01 * v1 + i02 * v2) * invDet
                 let a1 = (i01 * v0 + i11 * v1 + i12 * v2) * invDet
                 let a2 = (i02 * v0 + i12 * v1 + i22 * v2) * invDet
-                slopes[ch * 3][px] = a0
-                slopes[ch * 3 + 1][px] = a1
-                slopes[ch * 3 + 2][px] = a2
-                bias[ch][px] = meanField[px] - a0 * m0 - a1 * m1 - a2 * m2
+                slopes[ch * 3][px] = Float(a0)
+                slopes[ch * 3 + 1][px] = Float(a1)
+                slopes[ch * 3 + 2][px] = Float(a2)
+                bias[ch][px] = Float(mf - a0 * m0 - a1 * m1 - a2 * m2)
             }
         }
 
