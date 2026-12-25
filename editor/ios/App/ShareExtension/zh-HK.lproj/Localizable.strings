@@ -1,0 +1,9 @@
+"Preparing the shared file…" = "正在準備分享的檔案…";
+"Cancel" = "取消";
+"Done" = "完成";
+"File received. Open ClearWater to import it." = "已收到檔案。請開啟 ClearWater 以匯入。";
+"Share one JPEG, PNG, HEIC, HEIF, DNG, MP4 or MOV file at a time." = "每次可分享一個 JPEG、PNG、HEIC、HEIF、DNG、MP4 或 MOV 檔案。";
+"The shared file could not be read." = "無法讀取分享的檔案。";
+"The shared file exceeds the %d MB import limit." = "分享的檔案超過 %d MB 的匯入上限。";
+"Shared storage is unavailable. Import the file from inside ClearWater." = "無法使用共享儲存空間。請在 ClearWater 內匯入檔案。";
+"The shared file could not be saved. Check available storage and try again." = "無法儲存分享的檔案。請檢查可用儲存空間後再試。";

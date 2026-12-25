@@ -368,6 +368,7 @@
   "Could not read this file. It may have been moved or deleted.": "ファイルを読めません。移動・削除された可能性があります。",
   "This file exceeds the 512 MB safety ceiling.": "ファイルが安全上限512 MBを超えています。",
   "Could not import a shared file. Share it again or use Open files.": "共有ファイルを読み込めません。再共有するか「開く」を使ってください。",
+  "Added {0} to your collection.": "{0}をコレクションに追加しました。",
   "Load the matching custom ONNX file and range settings for this recipe.": "この設定に一致するONNXファイルと範囲を指定してください。",
   "Load the matching custom ONNX model and colour ranges for this recipe.": "この設定に一致するONNXモデルと色範囲を指定してください。",
   "Could not load this ONNX file. Use a compatible self-contained image model.": "ONNXを読み込めません。互換性のある単体画像モデルを使ってください。",

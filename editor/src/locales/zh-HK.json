@@ -368,6 +368,7 @@
   "Could not read this file. It may have been moved or deleted.": "未能讀取檔案，可能已移動或刪除。",
   "This file exceeds the 512 MB safety ceiling.": "檔案超過 512 MB 安全上限。",
   "Could not import a shared file. Share it again or use Open files.": "未能匯入分享檔案，請重新分享或使用「開啟檔案」。",
+  "Added {0} to your collection.": "已將 {0} 加入你的收藏。",
   "Load the matching custom ONNX file and range settings for this recipe.": "請載入與此設定相符的 ONNX 檔案及範圍。",
   "Load the matching custom ONNX model and colour ranges for this recipe.": "請載入與此設定相符的 ONNX 模型及色彩範圍。",
   "Could not load this ONNX file. Use a compatible self-contained image model.": "未能載入 ONNX，請使用相容的獨立影像模型。",

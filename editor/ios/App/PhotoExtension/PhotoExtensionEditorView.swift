@@ -1,3 +1,6 @@
+#if SHARED_PHOTO_EXTENSION_TESTS
+@testable import App
+#endif
 import SwiftUI
 
 private enum ExtensionControlTab: String, CaseIterable, Identifiable {

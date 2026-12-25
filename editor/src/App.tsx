@@ -4,7 +4,7 @@ import { Trash2, Settings as SettingsIcon, Camera as CameraIcon, Plus, Download,
 import { isAIEngine } from './core/bundled-models';
 import { clamp, makePhotoRecipe, makeVideoRecipe, parseRecipe, suggest } from './core/engine';
 import { DEFAULT_MANUAL,DEFAULT_ENHANCEMENT, type Analysis, type Adjustments, type Hints, type Recipe, type CustomModel } from './core/types';
-import { clearPhotos, deletePhoto, listPhotos, promoteSharedPhotos, savePhoto, listCameraOriginals, removePhotoFromCollection, type StoredPhoto } from './storage';
+import { clearPhotos, deletePhoto, listPhotos, promoteSharedPhotos, savePhoto, saveSharedPhoto, listCameraOriginals, removePhotoFromCollection, type StoredPhoto } from './storage';
 import {customModelKey,deleteSavedCustomModel,forgetCustomModel,listSavedCustomModels,renameSavedCustomModel} from './custom-model-storage';
 import {supportsFolder,chooseFolder,restoredName,createUniqueFile,writeFile,type LocalDirectoryHandle,type LocalFileHandle} from './file-save';
 import {isAndroid,saveAndroidCameraCapture,saveAndroidGalleryExport,chooseAndroidSaveDocument,discardAndroidDocument,replaceAndroidCameraCapture,deleteAndroidCameraCapture,probeAndroidSources,receiveAndroidPhotos,openAndroidPhotoFolder,readAndroidFolderPhoto,cancelAndroidHdrWorkingCopy,listenForAndroidBack,exitAndroidApp,type AndroidPhotoFolder} from './native';
@@ -34,6 +34,7 @@ import {newestPhotos} from './core/library-order';
 import {renderCameraPhoto,cameraThumbnail,cameraFileHash} from './core/camera-photo';
 import {getPlatformCapabilities} from './platform/capabilities';
 import {shareIOSFile} from './platform/ios-media';
+import {isIOSImportAvailable,readIOSSharedFile,receiveIOSShares,type IOSShare} from './platform/ios-import';
 import {acknowledgeIOSCapture,deleteIOSCapture,drainIOSCaptures,getIOSCameraPreferences,isIOSCameraAvailable,listIOSCaptures,readIOSCaptureFile,saveIOSCaptureToPhotos,setIOSCaptureRecipe,setIOSCaptureVisible,shareIOSCapture,toIOSStoredPhotos} from './platform/ios-camera';
 import {videoPreviewPlayhead} from './core/video-preview-playback';
 import {hasPhotoFinishEffect,isValidPhotoFinishSettings} from './core/photo-finish';
@@ -42,6 +43,10 @@ import './editor-preview.css';
 import './editor-feedback.css';
 
 import type {PhotoInfo,PhotoResolution,PhotoDevice} from './core/photo-size';
+
+function libraryPhoto(photo:StoredPhoto):Photo {
+  return {...photo,url:URL.createObjectURL(photo.file),past:[],future:[]};
+}
 
 type FolderBrowser=AndroidPhotoFolder&{index:number;loaded:Map<number,string>};
 type Sample = { name:string; label:string };
@@ -165,6 +170,7 @@ export default function App() {
   useEffect(()=>{const media=window.matchMedia('(max-width: 650px)'),change=()=>setNarrowControls(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change);},[]);
   useEffect(()=>{if(!expanded||cameraOpen||settingsOpen||cropOpen||batchOpen)return;const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')setExpanded(false);};window.addEventListener('keydown',escape);return()=>window.removeEventListener('keydown',escape);},[expanded,cameraOpen,settingsOpen,cropOpen,batchOpen]);
   const [photos,setPhotos]=useState<Photo[]>([]),[active,setActive]=useState<string|null>(null);
+  const iosShareWatch=useRef<ReturnType<typeof receiveIOSShares>|null>(null);
   const rangePreviewIds=useRef<Set<string>>(new Set()),settledRangeIds=useRef<Set<string>>(new Set());
   const [rangePreviewVersion,setRangePreviewVersion]=useState(0);
   const setRangePreviewState=(id:string,isActive:boolean)=>{if(isActive)rangePreviewIds.current.add(id);else{rangePreviewIds.current.delete(id);settledRangeIds.current.add(id);}setRangePreviewVersion(version=>version+1);};
@@ -427,9 +433,27 @@ export default function App() {
     const skipped=valid.find(f=>f.size>mediaLimit(f,platform));
     if(skipped)notify(presentMediaError(new PlatformLimitError(isVideo(skipped)?'too-large':'photo-too-large',platform,{unit:'bytes',actual:skipped.size,limit:mediaLimit(skipped,platform)}),platform));
     const addedAt=Date.now();
-    const items:Photo[]=accepted.map((file,i)=>({id:crypto.randomUUID(),file,sourceUri,addedAt:addedAt-i/1000,url:URL.createObjectURL(file),past:[],future:[],...(initialRecipe?{recipe:clone(initialRecipe)}:{})}));
+    const items=accepted.map((file,i)=>libraryPhoto({id:crypto.randomUUID(),file,sourceUri,addedAt:addedAt-i/1000,...(initialRecipe?{recipe:clone(initialRecipe)}:{})}));
     if(items.length){if(!fromFolder){folderRequest.current++;setFolderLoading(false);setFolderBrowser(null);}items.forEach(item=>pendingPhotoWrites.current.add(item.id));setPhotos(all=>newestPhotos([...all,...items]));if(!librarySwitchLock.current){setReady(false);setActive(items[0].id);}items.forEach(persist);}
     return items.map(item=>item.id);
+  }
+  async function importIOSShare(share:IOSShare,signal:AbortSignal):Promise<boolean>{
+    if(clearingCollectionRef.current)return false;
+    const epoch=collectionEpoch.current;
+    const id=`ios-share:${share.inbox}:${share.id.toLowerCase()}`;
+    if(photoRef.current.some(photo=>photo.id===id))return true;
+    const file=await readIOSSharedFile(share,signal);
+    if(signal.aborted||epoch!==collectionEpoch.current||clearingCollectionRef.current)return false;
+    const photo:StoredPhoto={id,file,addedAt:share.addedAt};
+    const inserted=await saveSharedPhoto(photo).catch(error=>{setStorageWarning(true);throw error;});
+    if(signal.aborted||epoch!==collectionEpoch.current||clearingCollectionRef.current)return false;
+    if(inserted){
+      const item=libraryPhoto(photo);
+      setPhotos(all=>newestPhotos([...all,item]));
+      if(!librarySwitchLock.current)setActive(current=>current??id);
+      notify(t('Added {0} to your collection.',[file.name]));
+    }
+    return true;
   }
   function openImport(browse=false) {
     const input=importInput.current;
@@ -488,12 +512,26 @@ export default function App() {
   useEffect(()=>{
     if(initialized.current)return;initialized.current=true;
     const loadEpoch=collectionEpoch.current;
-    promoteSharedPhotos().then(()=>listPhotos()).then(items=>{if(loadEpoch!==collectionEpoch.current)return;setPhotos(all=>newestPhotos([...items.filter(p=>!photoRef.current.some(existing=>existing.id===p.id)).map(p=>({...p,url:URL.createObjectURL(p.file),past:[],future:[]})),...all]));if(items.length){const shared=new URLSearchParams(location.search).get('shared');setActive(current=>current??items.find(p=>p.id===shared)?.id??items[0].id);}}).catch(()=>setStorageWarning(true));
+    let disposed=false;
+    const restore=promoteSharedPhotos().then(()=>listPhotos()).then(items=>{
+      if(disposed||loadEpoch!==collectionEpoch.current)return null;
+      const restored=items.filter(photo=>!photoRef.current.some(existing=>existing.id===photo.id)).map(libraryPhoto);
+      setPhotos(all=>newestPhotos([...restored,...all]));
+      const shared=new URLSearchParams(location.search).get('shared');
+      return items.find(photo=>photo.id===shared)?.id??items[0]?.id??null;
+    }).catch(()=>{setStorageWarning(true);return null;});
+    void restore.then(selection=>{
+      if(disposed)return;
+      const selectRestored=()=>{if(selection&&loadEpoch===collectionEpoch.current)setActive(current=>current??selection);};
+      if(!isIOSImportAvailable()){selectRestored();return;}
+      iosShareWatch.current=receiveIOSShares(importIOSShare,
+        ()=>notify(t('Could not import a shared file. Share it again or use Open files.')),selectRestored);
+    });
     if(isIOSCameraAvailable())void syncIOSCaptureRecords(false).catch(()=>setStorageWarning(true));
     if(import.meta.env.DEV) fetch('/__samples').then(r=>r.json()).then((names:string[])=>setSamples(names.map(name=>({name,label:labelFor(name)})))).catch(()=>{});
     const receive=(event:MessageEvent)=>{if(event.data?.type!=='shared-photos')return;const epoch=collectionEpoch.current;if(clearingCollectionRef.current){if(event.data.id)deferredShareIds.current.add(event.data.id);return;}promoteSharedPhotos(event.data.id?[event.data.id]:undefined).then(()=>listPhotos()).then(items=>{if(epoch!==collectionEpoch.current)return;const ids=new Set(photoRef.current.map(p=>p.id)),added=items.filter(p=>!ids.has(p.id));setPhotos(all=>{const current=new Set(all.map(p=>p.id));return newestPhotos([...all,...added.filter(p=>!current.has(p.id)).map(p=>({...p,url:URL.createObjectURL(p.file),past:[],future:[]}))]);});if(!librarySwitchLock.current&&event.data.id&&items.some(p=>p.id===event.data.id))setActive(event.data.id);}).catch(()=>setStorageWarning(true));};
     navigator.serviceWorker?.addEventListener('message',receive);
-    return ()=>navigator.serviceWorker?.removeEventListener('message',receive);
+    return ()=>{disposed=true;iosShareWatch.current?.dispose();navigator.serviceWorker?.removeEventListener('message',receive);};
   },[]);
   const suspendWorkers=(capabilities.nativeCamera&&cameraOpen)||batchOpen;
   useEffect(()=>{
@@ -1053,6 +1091,7 @@ export default function App() {
       setClearError(capabilities.nativeCamera?t("Could not clear collection completely. Some private camera captures may be hidden; restore them in Settings."):t("Could not clear collection. Your photos and edits are still here."));
     }finally{
       clearingCollectionRef.current=false;setClearingCollection(false);
+      void iosShareWatch.current?.refresh();
       if(capabilities.nativeCamera)void syncIOSCaptureRecords(false).catch(()=>setStorageWarning(true));
       const files=deferredFiles.current.splice(0);for(const batch of files)addFiles(batch);
       const shareIds=[...deferredShareIds.current];deferredShareIds.current.clear();

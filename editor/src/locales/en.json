@@ -368,6 +368,7 @@
   "Could not read this file. It may have been moved or deleted.": "Could not read this file. It may have been moved or deleted.",
   "This file exceeds the 512 MB safety ceiling.": "This file exceeds the 512 MB safety ceiling.",
   "Could not import a shared file. Share it again or use Open files.": "Could not import a shared file. Share it again or use Open files.",
+  "Added {0} to your collection.": "Added {0} to your collection.",
   "Load the matching custom ONNX file and range settings for this recipe.": "Load the matching custom ONNX file and range settings for this recipe.",
   "Load the matching custom ONNX model and colour ranges for this recipe.": "Load the matching custom ONNX model and colour ranges for this recipe.",
   "Could not load this ONNX file. Use a compatible self-contained image model.": "Could not load this ONNX file. Use a compatible self-contained image model.",

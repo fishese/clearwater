@@ -119,6 +119,21 @@ export const savePhoto=(photo:StoredPhoto)=>enqueueWrite(async()=>{
     return finishTransaction(db,tx,()=>undefined);
   }catch(error){db.close();throw error;}
 });
+/** Preserve a previously imported copy and its edits when the system retries the same handoff. */
+export const saveSharedPhoto=(photo:StoredPhoto)=>enqueueWrite(async()=>{
+  if(!hasSourceBytes(photo.file))throw new Error('The shared file is empty.');
+  const db=await openDB();
+  try{
+    const tx=db.transaction(PHOTOS,'readwrite'),store=tx.objectStore(PHOTOS),existing=store.getKey(photo.id);
+    let inserted=false;
+    existing.onsuccess=()=>{
+      if(existing.result!==undefined)return;
+      store.add(photo);
+      inserted=true;
+    };
+    return finishTransaction(db,tx,()=>inserted);
+  }catch(error){db.close();throw error;}
+});
 export const deletePhoto=(id:string)=>enqueueWrite(async()=>{
   const db=await openDB();
   try{

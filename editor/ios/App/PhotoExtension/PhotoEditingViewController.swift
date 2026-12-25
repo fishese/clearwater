@@ -1,3 +1,6 @@
+#if SHARED_PHOTO_EXTENSION_TESTS
+@testable import App
+#endif
 import CoreImage
 import Combine
 import Foundation
@@ -13,8 +16,8 @@ final class PhotoExtensionEditorModel: ObservableObject {
     @Published var editedImage: UIImage?
     @Published var recipe: ClearWaterPhotoEditRecipe = ClearWaterPhotoEditRecipe()
     @Published var availableEngines: Set<ClearWaterAIEngine> = [.balanced]
-    @Published var isBusy = false
-    @Published var busyMessage: String?
+    @Published var isBusy = true
+    @Published var busyMessage: String? = NSLocalizedString("Opening photo…", comment: "")
     @Published var errorMessage: String?
     @Published var showSplit = true
     @Published var divider: Double = 0.5
@@ -33,6 +36,7 @@ final class PhotoExtensionEditorModel: ObservableObject {
     private let workQueue = DispatchQueue(label: "com.fishese.clearwater.photo-extension.work", qos: .userInitiated)
 
     init() {
+        recipe = Self.defaultRecipe()
         availableEngines = runner.availableAIEngines()
     }
 
@@ -58,11 +62,20 @@ final class PhotoExtensionEditorModel: ObservableObject {
                 let previewCI: CIImage
                 if let displayImage, let ci = CIImage(image: displayImage) {
                     previewCI = ci.oriented(forExifOrientation: Int32(Self.cgOrientation(for: displayImage.imageOrientation).rawValue))
-                } else if let fullURL, let raw = CIImage(contentsOf: fullURL, options: [.applyOrientationProperty: false]) {
-                    let oriented = raw.oriented(forExifOrientation: Int32(exifOrientation.rawValue))
-                    let maxDim = max(oriented.extent.width, oriented.extent.height)
-                    let scale = maxDim > 1600 ? 1600 / maxDim : 1
-                    previewCI = scale < 1 ? oriented.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) : oriented
+                } else if let fullURL,
+                          let source = CGImageSourceCreateWithURL(fullURL as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                          let thumbnail = CGImageSourceCreateThumbnailAtIndex(
+                            source,
+                            0,
+                            [
+                                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                kCGImageSourceThumbnailMaxPixelSize: 1600,
+                                kCGImageSourceCreateThumbnailWithTransform: false,
+                                kCGImageSourceShouldCacheImmediately: true,
+                            ] as CFDictionary
+                          ) {
+                    previewCI = CIImage(cgImage: thumbnail)
+                        .oriented(forExifOrientation: Int32(exifOrientation.rawValue))
                 } else {
                     throw ClearWaterPhotoEditProcessor.ProcessorError.imageReadFailed
                 }
@@ -79,7 +92,7 @@ final class PhotoExtensionEditorModel: ObservableObject {
                     .createCGImage(norm, from: norm.extent, format: .RGBA8, colorSpace: srgb)
                 let origUI = originalCG.map { UIImage(cgImage: $0) }
 
-                var initialRecipe = savedRecipe ?? ClearWaterPhotoEditRecipe()
+                var initialRecipe = savedRecipe ?? Self.defaultRecipe()
                 if initialRecipe.engine.isAI && !available.contains(initialRecipe.engine) {
                     initialRecipe.engine = available.contains(.wwe) ? .wwe : available.contains(.fivea) ? .fivea : .balanced
                 }
@@ -103,7 +116,7 @@ final class PhotoExtensionEditorModel: ObservableObject {
         }
     }
 
-    private static func cgOrientation(for orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
+    nonisolated private static func cgOrientation(for orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
         switch orientation {
         case .up: return .up
         case .down: return .down
@@ -117,6 +130,12 @@ final class PhotoExtensionEditorModel: ObservableObject {
         }
     }
 
+    nonisolated private static func defaultRecipe() -> ClearWaterPhotoEditRecipe {
+        var recipe = ClearWaterPhotoEditRecipe()
+        recipe.engine = .balanced
+        return recipe
+    }
+
     func updateRecipe(_ mutate: (inout ClearWaterPhotoEditRecipe) -> Void) {
         var next = recipe
         mutate(&next)
@@ -128,7 +147,7 @@ final class PhotoExtensionEditorModel: ObservableObject {
     }
 
     func reset() {
-        var next = ClearWaterPhotoEditRecipe()
+        var next = Self.defaultRecipe()
         if !availableEngines.contains(next.engine) {
             next.engine = availableEngines.contains(.wwe) ? .wwe : availableEngines.contains(.fivea) ? .fivea : .balanced
         }
@@ -297,8 +316,12 @@ final class PhotoEditingViewController: UIViewController, PHContentEditingContro
         host.view.backgroundColor = .clear
         view.addSubview(host.view)
         NSLayoutConstraint.activate([
-            host.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            host.view.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            // Pin to the complete controller view. Photos may extend this view
+            // behind its navigation bar, and SwiftUI applies the safe areas it
+            // receives itself; adding the UIKit safe-area inset here again can
+            // leave a blank band in the extension on iPhone.
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])

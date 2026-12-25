@@ -55,6 +55,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // A cold Home Screen quick action arrives here, before the WebView and
         // its launchMode listener exist. The pending mode survives that startup.
         let handledShortcut = connectionOptions.shortcutItem.map(ClearWaterLaunchRouting.accept) ?? false
+        for context in connectionOptions.urlContexts {
+            if context.url.isFileURL { ClearWaterImportPlugin.stageDocument(context.url) }
+        }
         if !handledShortcut {
             for context in connectionOptions.urlContexts {
                 if ClearWaterLaunchRouting.accept(context.url) { break }
@@ -68,10 +71,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        for context in URLContexts where context.url.isFileURL {
+            ClearWaterImportPlugin.stageDocument(context.url)
+        }
         for context in URLContexts {
             if ClearWaterLaunchRouting.accept(context.url) { break }
         }
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        NotificationCenter.default.post(name: .clearWaterSharesAvailable, object: nil)
     }
 
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,

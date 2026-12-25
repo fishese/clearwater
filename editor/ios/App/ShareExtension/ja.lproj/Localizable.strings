@@ -1,0 +1,9 @@
+"Preparing the shared file…" = "共有ファイルを準備中…";
+"Cancel" = "キャンセル";
+"Done" = "完了";
+"File received. Open ClearWater to import it." = "ファイルを受け取りました。ClearWaterを開いて読み込んでください。";
+"Share one JPEG, PNG, HEIC, HEIF, DNG, MP4 or MOV file at a time." = "JPEG、PNG、HEIC、HEIF、DNG、MP4、MOVのファイルを1つずつ共有してください。";
+"The shared file could not be read." = "共有ファイルを読み込めませんでした。";
+"The shared file exceeds the %d MB import limit." = "共有ファイルが読み込み上限の%d MBを超えています。";
+"Shared storage is unavailable. Import the file from inside ClearWater." = "共有ストレージを利用できません。ClearWaterのアプリ内からファイルを読み込んでください。";
+"The shared file could not be saved. Check available storage and try again." = "共有ファイルを保存できませんでした。空き容量を確認してから再試行してください。";

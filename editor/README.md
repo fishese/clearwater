@@ -41,6 +41,14 @@ Open http://127.0.0.1:4173. Offline support is enabled only in production builds
 
 PWA share intake is implemented as a manifest share target and local service-worker multipart POST handler. Whether it appears in the system share menu depends on the browser, platform and installed-app status. Real Android OS share-menu testing remains to be done.
 
+### iPhone Photos and sharing
+
+In Photos, choose **Edit → More → ClearWater** to edit a still photo in place. New edits in this extension start with Balanced to reduce memory use while opening the preview. WWE-UIE and Five A+ remain available in the engine picker. Reopening an existing ClearWater edit restores its saved settings.
+
+To add a copy to the main editor, share one JPEG, PNG, HEIC, HEIF, DNG, MP4 or MOV from Photos or Files. Choose **ClearWater** in the share sheet (check **More** if hidden), wait for confirmation, then open ClearWater. The editor's usual media limits and codec checks still apply. Apps offering **Open In** can also send a supported file directly to ClearWater.
+
+For installation, keep both embedded extensions. The Share extension and containing app need signing profiles that authorize the same [App Group](https://developer.apple.com/documentation/xcode/configuring-app-groups), `group.com.fishese.clearwater`. An unsigned IPA alone does not grant that access. If a sideloading tool removes the group entitlement, use **Open In** where offered or import from inside ClearWater.
+
 ## Checks
 
 ```powershell

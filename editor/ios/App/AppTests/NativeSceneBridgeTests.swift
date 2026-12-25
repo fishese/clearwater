@@ -118,7 +118,7 @@ final class NativeSceneBridgeTests: XCTestCase {
     }
 
     @MainActor
-    func testConnectedSceneRegistersAndUsesExportAndCameraPlugins() async throws {
+    func testConnectedSceneRegistersAndUsesExportCameraAndImportPlugins() async throws {
         let deadline = Date().addingTimeInterval(30)
         var bridgeController: ClearWaterBridgeViewController?
         while Date() < deadline {
@@ -164,17 +164,19 @@ final class NativeSceneBridgeTests: XCTestCase {
             "The native preview must sit behind, not above, the actual WebView layer.")
         preview.removeFromSuperview()
 
-        var available = false
+        let expectedPlugins = ["ClearWaterExport", "ClearWaterCamera", "ClearWaterImport"]
+        var registered: [String] = []
         let readyDeadline = Date().addingTimeInterval(30)
         while Date() < readyDeadline {
-            if let value = try? await evaluate("window.Capacitor?.isPluginAvailable('ClearWaterExport') === true", in: webView),
-               let result = value as? Bool, result {
-                available = true
-                break
-            }
+            let value = try? await evaluate("['ClearWaterExport','ClearWaterCamera','ClearWaterImport'].filter(name => window.Capacitor?.isPluginAvailable(name) === true)", in: webView)
+            registered = value as? [String] ?? []
+            if registered == expectedPlugins { break }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
-        XCTAssertTrue(available, "The running WebView must report the registered ClearWaterExport plugin.")
+        guard registered == expectedPlugins else {
+            XCTFail("The running WebView must register all three native plugins. Found \(registered).")
+            return
+        }
 
         // Exercise Capacitor's real custom-scheme media transport. MP4 without a Range
         // header uses URLResponse (status 0 in fetch); Range selects HTTP 206 instead.
@@ -191,7 +193,15 @@ final class NativeSceneBridgeTests: XCTestCase {
         void (async () => {
           try {
             const bridge = window.Capacitor;
-            if (!bridge.isPluginAvailable('ClearWaterCamera')) throw new Error('Native camera plugin was not registered');
+            if (!bridge) throw new Error('The Capacitor bridge is unavailable after startup');
+            const inbox = await bridge.nativePromise('ClearWaterImport', 'listShares', {});
+            if (!Array.isArray(inbox.shares) || typeof inbox.documentImportFailed !== 'boolean') throw new Error('Invalid incoming share inventory');
+            for (const share of inbox.shares) {
+              if (!share.id || !['shared', 'local'].includes(share.inbox) || new URL(share.url).protocol !== 'file:' ||
+                  !share.name || !share.type || !Number.isSafeInteger(share.bytes) || share.bytes <= 0 || !Number.isFinite(share.addedAt)) {
+                throw new Error('Invalid shared media descriptor');
+              }
+            }
             const launch = await bridge.nativePromise('ClearWaterCamera', 'getLaunchMode', {});
             if (launch.mode !== null && launch.mode !== 'edit' && launch.mode !== 'camera') throw new Error('Invalid camera launch routing');
             await bridge.nativePromise('ClearWaterCamera', 'stopSession', {});
@@ -230,7 +240,7 @@ final class NativeSceneBridgeTests: XCTestCase {
             if let transaction, !transaction.isEmpty { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        XCTAssertEqual(transaction, "passed", "The native plugin must complete a begin/write/finish/discard transaction.")
+        XCTAssertEqual(transaction, "passed", "Native share listing, camera transport and export must work through the registered bridge.")
     }
 
     @MainActor

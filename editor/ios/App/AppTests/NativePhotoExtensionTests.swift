@@ -4,6 +4,7 @@ import Foundation
 import ImageIO
 import Metal
 import Photos
+import UIKit
 import UniformTypeIdentifiers
 import XCTest
 @testable import App
@@ -40,6 +41,38 @@ final class NativePhotoExtensionTests: XCTestCase {
         return data.withUnsafeBytes { raw in
             Array(raw.bindMemory(to: Float.self))
         }
+    }
+
+    @MainActor
+    func testPhotoExtensionHostFillsItsContentView() {
+        let controller = PhotoEditingViewController()
+        controller.additionalSafeAreaInsets = UIEdgeInsets(top: 48, left: 0, bottom: 32, right: 0)
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+
+        guard let hostView = controller.children.first?.view else {
+            XCTFail("The SwiftUI host should be installed as a child controller")
+            return
+        }
+        XCTAssertEqual(hostView.frame, controller.view.bounds)
+
+        for attribute in [NSLayoutConstraint.Attribute.top, .bottom, .leading, .trailing] {
+            XCTAssertTrue(controller.view.constraints.contains { constraint in
+                (constraint.firstItem as? UIView) === hostView
+                    && constraint.firstAttribute == attribute
+                    && (constraint.secondItem as? UIView) === controller.view
+            }, "The host should pin its \(attribute) edge to the content view despite safe area insets")
+        }
+    }
+
+    @MainActor
+    func testNewExtensionEditsStartBalancedAndShowLoadingState() {
+        let model = PhotoExtensionEditorModel()
+        XCTAssertEqual(model.recipe.engine, .balanced)
+        XCTAssertTrue(model.isBusy)
+        XCTAssertNotNil(model.busyMessage)
     }
 
     func testGuidedFieldMatchesTypeScriptParityFixtures() throws {
